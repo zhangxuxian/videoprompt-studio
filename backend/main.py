@@ -1,19 +1,24 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import uuid
+from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 ROOT = Path(__file__).resolve().parent
 UPLOAD_DIR = ROOT / "data" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 MAX_UPLOAD_BYTES = int(os.getenv("VIDEO_PROMPT_MAX_UPLOAD_BYTES", str(200 * 1024 * 1024)))
+MULTIPART_OVERHEAD_BYTES = 64 * 1024
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".webm", ".m4v", ".avi"}
 FFPROBE_TIMEOUT_SECONDS = 15
 VERSION = "0.3.0"
@@ -29,6 +34,28 @@ app = FastAPI(
     description="Turn a reference video into structured shots and a reusable prompt.",
     version=VERSION,
 )
+
+
+def upload_limit_message() -> str:
+    return f"视频不能超过 {max(1, MAX_UPLOAD_BYTES // (1024 * 1024))} MB"
+
+
+@app.middleware("http")
+async def reject_oversized_uploads(request, call_next):
+    """Reject known oversized multipart requests before FastAPI spools them."""
+    if request.method == "POST" and request.url.path == "/api/analyze":
+        content_length = request.headers.get("content-length")
+        try:
+            declared_length = int(content_length or "")
+        except ValueError:
+            declared_length = 0
+        if declared_length > MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES:
+            return JSONResponse(status_code=413, content={"detail": upload_limit_message()})
+    return await call_next(request)
+
+
+# CORS must wrap the early upload-limit response so browser clients can read
+# the 413 detail instead of treating it as a network error.
 allowed_origins = os.getenv("VIDEO_PROMPT_ALLOWED_ORIGINS", "*")
 app.add_middleware(
     CORSMiddleware,
@@ -42,6 +69,34 @@ app.add_middleware(
 def health() -> dict[str, str]:
     """Return a small readiness response for Docker and local development."""
     return {"status": "ok", "service": "videoprompt-api", "version": VERSION}
+
+
+@app.get("/api/config")
+def public_config() -> dict[str, int]:
+    """Expose the upload limit so the frontend can validate before uploading."""
+    return {"maxUploadBytes": MAX_UPLOAD_BYTES}
+
+
+def has_supported_video_signature(header: bytes) -> bool:
+    """Reject obvious non-video uploads before writing them to disk."""
+    if len(header) < 12:
+        return False
+    if header[:4] == b"\x1a\x45\xdf\xa3":
+        return True
+    if header[:4] == b"RIFF" and header[8:12] == b"AVI ":
+        return True
+    return header[4:8] in {
+        b"ftyp",
+        b"styp",
+        b"moov",
+        b"mdat",
+        b"wide",
+        b"free",
+        b"skip",
+        b"uuid",
+        b"moof",
+        b"meta",
+    }
 
 
 def probe_video(path: Path) -> dict[str, Any]:
@@ -58,7 +113,7 @@ def probe_video(path: Path) -> dict[str, Any]:
                 "-v",
                 "error",
                 "-show_entries",
-                "format=duration:stream=width,height,r_frame_rate",
+                "format=duration:stream=codec_type,width,height,r_frame_rate:stream_disposition=attached_pic",
                 "-of",
                 "json",
                 str(path),
@@ -69,15 +124,62 @@ def probe_video(path: Path) -> dict[str, Any]:
             timeout=FFPROBE_TIMEOUT_SECONDS,
         )
         payload = json.loads(result.stdout)
-        stream = next((item for item in payload.get("streams", []) if "width" in item), {})
+        try:
+            duration = round(float((payload.get("format") or {}).get("duration", 0)), 3)
+        except (TypeError, ValueError):
+            duration = 0
+        streams = payload.get("streams") or []
+        video_streams = [
+            item
+            for item in streams
+            if item.get("codec_type") == "video" and not (item.get("disposition") or {}).get("attached_pic")
+        ]
+        stream = next((item for item in video_streams if "width" in item), None)
+        if stream is None:
+            return empty
         return {
-            "duration": round(float(payload.get("format", {}).get("duration", 0)), 3),
+            "duration": duration,
             "width": stream.get("width"),
             "height": stream.get("height"),
             "frameRate": stream.get("r_frame_rate"),
         }
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
         return empty
+
+
+def probe_video_with_opencv(path: Path) -> dict[str, Any]:
+    """Decode the first frame and read approximate metadata without ffprobe."""
+    empty = {"duration": 0, "width": None, "height": None, "frameRate": None}
+    capture = None
+    try:
+        import cv2
+
+        capture = cv2.VideoCapture(str(path))
+        if not capture.isOpened():
+            return empty
+        ok, frame = capture.read()
+        if not ok or frame is None:
+            return empty
+
+        fps = float(capture.get(cv2.CAP_PROP_FPS) or 0)
+        frame_count = float(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        duration = frame_count / fps if fps > 0 and frame_count > 0 else 0
+        frame_rate = None
+        if math.isfinite(fps) and fps > 0:
+            rate = Fraction(fps).limit_denominator(1001)
+            frame_rate = f"{rate.numerator}/{rate.denominator}"
+        height, width = frame.shape[:2]
+        return {
+            "duration": round(duration, 3) if math.isfinite(duration) else 0,
+            "width": width,
+            "height": height,
+            "frameRate": frame_rate,
+        }
+    except Exception:  # noqa: BLE001 - optional fallback must not break analysis
+        return empty
+    finally:
+        if capture is not None:
+            capture.release()
 
 
 def detect_scenes(path: Path) -> list[tuple[float, float]]:
@@ -142,18 +244,24 @@ def build_shots(
 
 
 async def save_upload(file: UploadFile) -> tuple[Path, int]:
-    """Stream an upload to disk while enforcing the configured size limit."""
+    """Validate and stream an upload to disk within the configured size limit."""
     suffix = Path(file.filename or "").suffix.lower()
+    first_chunk = await file.read(1024 * 1024)
+    if not has_supported_video_signature(first_chunk):
+        raise HTTPException(status_code=400, detail="文件内容不是有效的 MP4、MOV、WEBM、M4V 或 AVI 视频")
+
     destination = UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
     size = 0
     try:
         with destination.open("wb") as output:
-            while chunk := await file.read(1024 * 1024):
+            chunk = first_chunk
+            while chunk:
                 size += len(chunk)
                 if size > MAX_UPLOAD_BYTES:
-                    raise HTTPException(status_code=413, detail=f"视频不能超过 {max(1, MAX_UPLOAD_BYTES // (1024 * 1024))} MB")
+                    raise HTTPException(status_code=413, detail=upload_limit_message())
                 output.write(chunk)
-    except Exception:
+                chunk = await file.read(1024 * 1024)
+    except BaseException:
         destination.unlink(missing_ok=True)
         raise
     return destination, size
@@ -168,8 +276,15 @@ async def analyze_video(file: Annotated[UploadFile, File(...)]) -> dict[str, Any
 
     destination, size = await save_upload(file)
     try:
-        metadata = probe_video(destination)
-        scenes = detect_scenes(destination)
+        metadata = await run_in_threadpool(probe_video, destination)
+        scenes = await run_in_threadpool(detect_scenes, destination)
+        if not scenes or metadata.get("width") is None:
+            fallback = await run_in_threadpool(probe_video_with_opencv, destination)
+            if not scenes and not fallback.get("width"):
+                raise HTTPException(status_code=422, detail="无法解码视频，请确认文件完整且格式受支持")
+            for key, value in fallback.items():
+                if not metadata.get(key):
+                    metadata[key] = value
         if scenes and not metadata.get("duration"):
             # ffprobe is optional. Keep a usable duration when SceneDetect can
             # still determine it from the decoded video.

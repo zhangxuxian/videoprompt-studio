@@ -5,15 +5,26 @@ services:
     environment:
       VIDEO_PROMPT_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   web:
     build:
       context: .
       dockerfile: Dockerfile.frontend
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     restart: unless-stopped

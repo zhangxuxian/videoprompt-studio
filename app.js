@@ -1,8 +1,9 @@
 const API_BASE = (window.VIDEOPROMPT_API || 'http://localhost:8000').replace(/\/+$/, '');
-const state = { file: null, result: null, source: 'demo', objectUrl: null };
+const state = { result: null, objectUrl: null };
 const $ = (id) => document.getElementById(id);
 let activeRequest = 0;
 let toastTimer;
+let maxUploadBytes = 200 * 1024 * 1024;
 
 function toast(message) {
   const el = $('toast');
@@ -17,6 +18,22 @@ function formatBytes(bytes) {
   const units = ['B', 'KB', 'MB', 'GB'];
   const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   return `${(bytes / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`;
+}
+
+function formatUploadLimit(bytes) {
+  const megabytes = bytes / (1024 * 1024);
+  return `${Number.isInteger(megabytes) ? megabytes : megabytes.toFixed(1)} MB`;
+}
+
+async function loadServerConfig() {
+  try {
+    const response = await fetch(`${API_BASE}/api/config`);
+    if (!response.ok) return;
+    const config = await response.json();
+    if (!Number.isFinite(config.maxUploadBytes) || config.maxUploadBytes <= 0) return;
+    maxUploadBytes = config.maxUploadBytes;
+    $('uploadLimit').textContent = `最大 ${formatUploadLimit(maxUploadBytes)}`;
+  } catch (_) { /* keep the default limit when the API is offline */ }
 }
 
 function formatTime(seconds) {
@@ -51,7 +68,9 @@ function buildDemoResult(file) {
     { index: 4, start: 11, end: 15, title: '收束镜头', description: '动作自然停下，镜头拉远保留完整的空间关系', evidence: { keyframeTime: 13 } },
   ].map((shot) => ({ ...shot, time: `${formatTime(shot.start)} — ${formatTime(shot.end)}` }));
   return {
-    status: 'complete',
+    status: 'demo',
+    source: 'demo',
+    analysis: { sceneDetection: 'demo' },
     filename: file.name,
     metadata: { size: file.size, duration: 15 },
     shots,
@@ -73,9 +92,8 @@ function normalizeResult(result) {
 }
 
 function renderResult(file, result, source = 'demo') {
-  state.file = file;
   state.result = normalizeResult(result);
-  state.source = source;
+  state.result.source = source;
 
   if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
   state.objectUrl = URL.createObjectURL(file);
@@ -84,7 +102,10 @@ function renderResult(file, result, source = 'demo') {
   $('videoMeta').textContent = formatBytes(file.size);
   $('projectTitle').textContent = file.name.replace(/\.[^/.]+$/, '') || 'Untitled reference';
   $('promptText').textContent = state.result.prompt;
-  $('shotCount').textContent = `${state.result.shots.length} 个镜头 · ${source === 'api' ? '本地分析' : '演示模式'}`;
+  const analysisLabel = source !== 'api'
+    ? '演示模式'
+    : (state.result.analysis?.sceneDetection === 'fallback' ? '单镜头回退' : '本地分析');
+  $('shotCount').textContent = `${state.result.shots.length} 个镜头 · ${analysisLabel}`;
 
   const lastShotEnd = Math.max(0, ...state.result.shots.map((shot) => Number(shot.end) || 0));
   const duration = Number(state.result.metadata?.duration) || lastShotEnd || 15;
@@ -105,6 +126,38 @@ function renderResult(file, result, source = 'demo') {
   $('analysisPanel').classList.remove('hidden');
   $('emptyState').classList.add('hidden');
   $('analysisPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function clearResultView() {
+  if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+  state.result = null;
+  state.objectUrl = null;
+  $('videoPreview').pause();
+  $('videoPreview').removeAttribute('src');
+  $('videoPreview').load();
+  $('videoName').textContent = '未选择文件';
+  $('videoMeta').textContent = '未知大小';
+  $('projectTitle').textContent = 'Untitled reference';
+  $('promptText').textContent = '';
+  $('shotCount').textContent = '0 个镜头';
+  $('timelineTrack').innerHTML = '';
+  $('shotList').innerHTML = '';
+  $('analysisPanel').classList.add('hidden');
+  $('emptyState').classList.remove('hidden');
+}
+
+function activateView(viewName) {
+  document.querySelectorAll('.nav-item').forEach((item) => {
+    const active = item.dataset.view === viewName;
+    item.classList.toggle('active', active);
+    if (active) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('.view').forEach((view) => {
+    const active = view.id === `${viewName}View`;
+    view.classList.toggle('active-view', active);
+    view.setAttribute('aria-hidden', String(!active));
+  });
 }
 
 async function analyzeWithApi(file) {
@@ -141,11 +194,12 @@ async function handleFile(file) {
     toast('请选择 MP4、MOV、WEBM、M4V 或 AVI 视频');
     return;
   }
-  if (file.size > 200 * 1024 * 1024) {
-    toast('视频不能超过 200 MB');
+  if (file.size > maxUploadBytes) {
+    toast(`视频不能超过 ${formatUploadLimit(maxUploadBytes)}`);
     return;
   }
   const requestId = ++activeRequest;
+  clearResultView();
   toast('正在检测镜头并生成分镜…');
   try {
     const result = await analyzeWithApi(file);
@@ -218,21 +272,15 @@ $('exportJson').addEventListener('click', () => {
 });
 $('newProject').addEventListener('click', () => {
   activeRequest += 1;
-  if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
-  state.file = null;
-  state.result = null;
-  state.objectUrl = null;
-  state.source = 'demo';
+  clearResultView();
   $('videoInput').value = '';
-  $('videoPreview').removeAttribute('src');
-  $('videoPreview').load();
-  $('promptText').textContent = '';
-  $('timelineTrack').innerHTML = '';
-  $('shotList').innerHTML = '';
-  $('analysisPanel').classList.add('hidden');
-  $('emptyState').classList.remove('hidden');
+  activateView('workspace');
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  $('chooseVideo').focus({ preventScroll: true });
   toast('已创建新的分析项目');
+});
+$('videoPreview').addEventListener('error', () => {
+  if (state.result) toast('当前浏览器无法预览该格式，分镜结果仍可查看');
 });
 window.addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
@@ -241,8 +289,7 @@ window.addEventListener('keydown', (event) => {
   }
 });
 document.querySelectorAll('.nav-item').forEach((button) => button.addEventListener('click', () => {
-  document.querySelectorAll('.nav-item').forEach((item) => item.classList.remove('active'));
-  button.classList.add('active');
-  document.querySelectorAll('.view').forEach((view) => view.classList.remove('active-view'));
-  $(`${button.dataset.view}View`).classList.add('active-view');
+  activateView(button.dataset.view);
 }));
+activateView('workspace');
+loadServerConfig();

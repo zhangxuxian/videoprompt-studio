@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import main
 
 client = TestClient(main.app)
+
+MP4_HEADER = b"\x00\x00\x00\x18ftypisom"
+AVI_HEADER = b"RIFF\x24\x00\x00\x00AVI "
+WEBM_HEADER = b"\x1a\x45\xdf\xa3"
+MP4_PAYLOAD = MP4_HEADER + b"minimal test payload"
+AVI_PAYLOAD = AVI_HEADER + b"minimal test payload"
 
 
 def test_health_includes_release_version():
@@ -20,6 +27,12 @@ def test_health_includes_release_version():
     }
 
 
+def test_config_exposes_upload_limit():
+    response = client.get("/api/config")
+    assert response.status_code == 200
+    assert response.json() == {"maxUploadBytes": main.MAX_UPLOAD_BYTES}
+
+
 def test_rejects_unsupported_extension():
     response = client.post(
         "/api/analyze",
@@ -29,17 +42,32 @@ def test_rejects_unsupported_extension():
     assert "仅支持" in response.json()["detail"]
 
 
-def test_analyze_returns_structured_result_without_external_video_tools(monkeypatch):
-    monkeypatch.setattr(
-        main,
-        "probe_video",
-        lambda _path: {"duration": 4.0, "width": 1280, "height": 720, "frameRate": "24/1"},
+def test_rejects_fake_video_with_supported_extension():
+    response = client.post(
+        "/api/analyze",
+        files={"file": ("fake.mp4", b"not a video", "video/mp4")},
     )
+    assert response.status_code == 400
+    assert "文件内容不是有效的" in response.json()["detail"]
+    assert not list(main.UPLOAD_DIR.glob("*"))
+
+
+def test_recognizes_supported_video_headers():
+    assert main.has_supported_video_signature(MP4_PAYLOAD)
+    assert main.has_supported_video_signature(AVI_PAYLOAD)
+    assert main.has_supported_video_signature(WEBM_HEADER + b"\x00" * 9)
+    assert not main.has_supported_video_signature(b"not a video")
+
+
+def test_analyze_returns_structured_result_without_external_video_tools(monkeypatch):
+    metadata = {"duration": 4.0, "width": 1280, "height": 720, "frameRate": "24/1"}
+    monkeypatch.setattr(main, "probe_video", lambda _path: metadata)
+    monkeypatch.setattr(main, "probe_video_with_opencv", lambda _path: metadata)
     monkeypatch.setattr(main, "detect_scenes", lambda _path: [])
 
     response = client.post(
         "/api/analyze",
-        files={"file": ("sample.mp4", b"minimal test payload", "video/mp4")},
+        files={"file": ("sample.mp4", MP4_PAYLOAD, "video/mp4")},
     )
 
     assert response.status_code == 200
@@ -69,10 +97,33 @@ def test_rejects_upload_above_configured_limit(monkeypatch):
     monkeypatch.setattr(main, "MAX_UPLOAD_BYTES", 4)
     response = client.post(
         "/api/analyze",
-        files={"file": ("large.mp4", b"12345", "video/mp4")},
+        files={"file": ("large.mp4", MP4_PAYLOAD, "video/mp4")},
     )
     assert response.status_code == 413
     assert not list(main.UPLOAD_DIR.glob("*"))
+
+
+def test_rejects_known_oversized_request_before_saving(monkeypatch):
+    monkeypatch.setattr(main, "MAX_UPLOAD_BYTES", 1024)
+
+    async def fail_save(_file):
+        raise AssertionError("oversized request should not reach save_upload")
+
+    monkeypatch.setattr(main, "save_upload", fail_save)
+    response = client.post(
+        "/api/analyze",
+        headers={"Origin": "http://localhost:5173"},
+        files={
+            "file": (
+                "large.mp4",
+                MP4_PAYLOAD + b"\x00" * (main.MULTIPART_OVERHEAD_BYTES + 2048),
+                "video/mp4",
+            )
+        },
+    )
+    assert response.status_code == 413
+    assert response.headers["access-control-allow-origin"] == "*"
+    assert response.json()["detail"] == "视频不能超过 1 MB"
 
 
 def test_probe_video_falls_back_when_ffprobe_times_out(monkeypatch):
@@ -88,6 +139,87 @@ def test_probe_video_falls_back_when_ffprobe_times_out(monkeypatch):
     }
 
 
+def test_probe_video_ignores_cover_art_and_handles_bad_duration(monkeypatch):
+    payload = {
+        "format": {"duration": "N/A"},
+        "streams": [
+            {
+                "codec_type": "video",
+                "width": 600,
+                "height": 600,
+                "r_frame_rate": "90000/1",
+                "disposition": {"attached_pic": 1},
+            },
+            {"codec_type": "audio"},
+            {
+                "codec_type": "video",
+                "width": 1280,
+                "height": 720,
+                "r_frame_rate": "24/1",
+                "disposition": {"attached_pic": 0},
+            },
+        ],
+    }
+    completed = subprocess.CompletedProcess(
+        args=["ffprobe"], returncode=0, stdout=json.dumps(payload), stderr=""
+    )
+    monkeypatch.setattr(main.subprocess, "run", lambda *args, **kwargs: completed)
+    assert main.probe_video(Path("video.mp4")) == {
+        "duration": 0,
+        "width": 1280,
+        "height": 720,
+        "frameRate": "24/1",
+    }
+
+
+def test_probe_video_rejects_audio_only_ffprobe_payload(monkeypatch):
+    payload = {"format": {"duration": "12.5"}, "streams": [{"codec_type": "audio"}]}
+    completed = subprocess.CompletedProcess(
+        args=["ffprobe"], returncode=0, stdout=json.dumps(payload), stderr=""
+    )
+    monkeypatch.setattr(main.subprocess, "run", lambda *args, **kwargs: completed)
+    assert main.probe_video(Path("audio.mp4")) == {
+        "duration": 0,
+        "width": None,
+        "height": None,
+        "frameRate": None,
+    }
+
+
+def test_rejects_video_that_cannot_be_decoded(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "probe_video",
+        lambda _path: {"duration": 10.0, "width": None, "height": None, "frameRate": None},
+    )
+    monkeypatch.setattr(main, "detect_scenes", lambda _path: [])
+    monkeypatch.setattr(
+        main,
+        "probe_video_with_opencv",
+        lambda _path: {"duration": 0, "width": None, "height": None, "frameRate": None},
+    )
+
+    response = client.post(
+        "/api/analyze",
+        files={"file": ("audio-only.mp4", MP4_PAYLOAD, "video/mp4")},
+    )
+
+    assert response.status_code == 422
+    assert "无法解码视频" in response.json()["detail"]
+    assert not list(main.UPLOAD_DIR.glob("*"))
+
+
+def test_rejects_garbage_after_valid_video_header():
+    response = client.post(
+        "/api/analyze",
+        files={"file": ("corrupt.mp4", MP4_PAYLOAD, "video/mp4")},
+    )
+
+    assert response.status_code == 422
+    assert "无法解码视频" in response.json()["detail"]
+    assert not list(main.UPLOAD_DIR.glob("*"))
+
+
 def test_analyze_uses_scene_duration_when_ffprobe_is_unavailable(monkeypatch):
     monkeypatch.setattr(
         main,
@@ -95,10 +227,15 @@ def test_analyze_uses_scene_duration_when_ffprobe_is_unavailable(monkeypatch):
         lambda _path: {"duration": 0, "width": None, "height": None, "frameRate": None},
     )
     monkeypatch.setattr(main, "detect_scenes", lambda _path: [(0.0, 1.25), (1.25, 3.5)])
+    monkeypatch.setattr(
+        main,
+        "probe_video_with_opencv",
+        lambda _path: {"duration": 0, "width": None, "height": None, "frameRate": None},
+    )
 
     response = client.post(
         "/api/analyze",
-        files={"file": ("sample.avi", b"minimal test payload", "video/x-msvideo")},
+        files={"file": ("sample.avi", AVI_PAYLOAD, "video/x-msvideo")},
     )
 
     assert response.status_code == 200
@@ -107,6 +244,31 @@ def test_analyze_uses_scene_duration_when_ffprobe_is_unavailable(monkeypatch):
     assert payload["analysis"]["sceneDetection"] == "pyscenedetect"
     assert [(shot["start"], shot["end"]) for shot in payload["shots"]] == [(0.0, 1.25), (1.25, 3.5)]
     assert not list(main.UPLOAD_DIR.glob("*"))
+
+
+def test_analyze_uses_opencv_metadata_when_ffprobe_is_unavailable(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "probe_video",
+        lambda _path: {"duration": 0, "width": None, "height": None, "frameRate": None},
+    )
+    monkeypatch.setattr(main, "detect_scenes", lambda _path: [])
+    monkeypatch.setattr(
+        main,
+        "probe_video_with_opencv",
+        lambda _path: {"duration": 8.0, "width": 1280, "height": 720, "frameRate": "24/1"},
+    )
+
+    response = client.post(
+        "/api/analyze",
+        files={"file": ("sample.mp4", MP4_PAYLOAD, "video/mp4")},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["metadata"]["duration"] == 8.0
+    assert payload["metadata"]["width"] == 1280
+    assert payload["analysis"]["sceneDetection"] == "fallback"
 
 
 def test_single_detected_scene_is_labelled_pyscenedetect(monkeypatch):
@@ -119,7 +281,7 @@ def test_single_detected_scene_is_labelled_pyscenedetect(monkeypatch):
 
     response = client.post(
         "/api/analyze",
-        files={"file": ("single-shot.mp4", b"minimal test payload", "video/mp4")},
+        files={"file": ("single-shot.mp4", MP4_PAYLOAD, "video/mp4")},
     )
 
     assert response.status_code == 200
@@ -135,7 +297,7 @@ def test_removes_upload_when_analysis_raises(monkeypatch):
     with TestClient(main.app, raise_server_exceptions=False) as failing_client:
         response = failing_client.post(
             "/api/analyze",
-            files={"file": ("sample.mp4", b"minimal test payload", "video/mp4")},
+            files={"file": ("sample.mp4", MP4_PAYLOAD, "video/mp4")},
         )
 
     assert response.status_code == 500
@@ -167,6 +329,7 @@ def test_detect_scenes_finds_hard_cuts_in_synthetic_video(tmp_path):
         writer.release()
 
     scenes = main.detect_scenes(video_path)
+    metadata = main.probe_video_with_opencv(video_path)
 
     assert len(scenes) == 4
     assert [(round(start, 2), round(end, 2)) for start, end in scenes] == [
@@ -175,3 +338,4 @@ def test_detect_scenes_finds_hard_cuts_in_synthetic_video(tmp_path):
         (2.5, 3.75),
         (3.75, 5.0),
     ]
+    assert metadata == {"duration": 5.0, "width": 160, "height": 90, "frameRate": "24/1"}
