@@ -3,57 +3,57 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="将参考视频拆解为结构化分镜与可复用的 AI 视频提示词" />
   <title>VideoPrompt Studio</title>
-  <meta name="description" content="从视频反推结构化分镜与可执行提示词" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar">
+    <aside class="sidebar" aria-label="主导航">
       <div class="brand"><div class="brand-mark">✦</div><div><strong>VideoPrompt</strong><span>STUDIO</span></div></div>
       <nav>
-        <button class="nav-item active" data-view="workspace"><span>▦</span>工作台</button>
-        <button class="nav-item" data-view="projects"><span>◫</span>项目库</button>
-        <button class="nav-item" data-view="templates"><span>◇</span>提示词模板</button>
+        <button class="nav-item active" data-view="workspace" type="button"><span>⌂</span>工作台</button>
+        <button class="nav-item" data-view="projects" type="button"><span>▣</span>项目库</button>
+        <button class="nav-item" data-view="templates" type="button"><span>✎</span>提示词模板</button>
       </nav>
-      <div class="sidebar-bottom"><div class="status-dot"></div><span>本地分析模式</span><button class="icon-button" title="设置">⚙</button></div>
+      <div class="sidebar-bottom"><div class="status-dot"></div><span>本地分析模式</span><button class="icon-button" title="设置（即将推出）" aria-label="设置（即将推出）" type="button" disabled>⚙</button></div>
     </aside>
     <main class="main-content">
       <header class="topbar">
-        <div><p class="eyebrow">VIDEO INTELLIGENCE WORKSPACE</p><h1>反推你的下一条视频</h1></div>
-        <div class="top-actions"><span class="privacy"><span class="lock">⌁</span> 文件留在本地</span><button class="outline-button" id="newProject">＋ 新建分析</button></div>
+        <div><p class="eyebrow">VIDEO INTELLIGENCE WORKSPACE</p><h1>把参考视频变成提示词</h1></div>
+        <div class="top-actions"><span class="privacy"><span class="lock">●</span> 文件仅在本地处理</span><button class="outline-button" id="newProject" type="button">＋ 新建项目</button></div>
       </header>
       <section id="workspaceView" class="view active-view">
         <div class="hero-grid">
-          <section class="upload-card" id="dropzone">
-            <div class="upload-glow"></div><div class="upload-icon">↑</div>
-            <h2>上传一个参考视频</h2><p>拖放文件到这里，或点击选择本地视频</p>
-            <input id="videoInput" type="file" accept="video/*" hidden />
-            <button class="primary-button" id="chooseVideo">选择视频 <span>⌘ O</span></button>
-            <div class="upload-meta"><span>MP4 · MOV · WEBM</span><span>建议小于 200 MB</span></div>
+          <section class="upload-card" id="dropzone" aria-label="视频上传区域">
+            <div class="upload-glow"></div><div class="upload-icon">↥</div>
+            <h2>上传一个参考视频</h2><p>拖入文件，或选择本地视频开始分析</p>
+            <input id="videoInput" type="file" accept=".mp4,.mov,.webm,.m4v,.avi,video/*" hidden />
+            <button class="primary-button" id="chooseVideo" type="button">选择视频 <span>⌘ O</span></button>
+            <div class="upload-meta"><span>MP4 · MOV · WEBM · M4V · AVI</span><span>最大 200 MB</span></div>
           </section>
           <section class="quick-card">
             <div class="section-label">分析能力</div>
-            <div class="capability"><span class="cap-icon violet">◈</span><div><b>镜头级理解</b><small>检测切点、构图与运镜</small></div></div>
-            <div class="capability"><span class="cap-icon cyan">◉</span><div><b>视觉元素提取</b><small>主体、动作、光线与氛围</small></div></div>
-            <div class="capability"><span class="cap-icon orange">✧</span><div><b>提示词生成</b><small>输出可直接复用的结构化文本</small></div></div>
-            <div class="local-note">◉ 后端在线时执行真实镜头检测，否则自动使用演示数据</div>
+            <div class="capability"><span class="cap-icon violet">◈</span><div><b>镜头边界检测</b><small>识别镜头切换与时间关系</small></div></div>
+            <div class="capability"><span class="cap-icon cyan">◇</span><div><b>视频元数据</b><small>读取时长、尺寸与帧率</small></div></div>
+            <div class="capability"><span class="cap-icon orange">✎</span><div><b>提示词生成</b><small>输出可编辑的结构化文本</small></div></div>
+            <div class="local-note">◎ 后端不可用时自动切换到演示模式</div>
           </section>
         </div>
         <section class="analysis-panel hidden" id="analysisPanel">
-          <div class="panel-heading"><div><p class="eyebrow">ANALYSIS RESULT</p><h2 id="projectTitle">Untitled reference</h2></div><div class="heading-actions"><button class="ghost-button" id="exportJson">↓ 导出 JSON</button><button class="primary-button small" id="copyPrompt">复制提示词</button></div></div>
+          <div class="panel-heading"><div><p class="eyebrow">ANALYSIS RESULT</p><h2 id="projectTitle">Untitled reference</h2></div><div class="heading-actions"><button class="ghost-button" id="exportJson" type="button">⇩ 导出 JSON</button><button class="primary-button small" id="copyPrompt" type="button">复制提示词</button></div></div>
           <div class="result-grid">
-            <div class="preview-column"><div class="video-frame"><video id="videoPreview" controls></video><div class="frame-badge">REFERENCE VIDEO</div></div><div class="video-info"><span id="videoName">未选择文件</span><span id="videoMeta">—</span></div><div class="timeline"><div class="timeline-head"><span>镜头时间线</span><span id="shotCount">0 个镜头</span></div><div class="timeline-track" id="timelineTrack"></div></div></div>
-            <div class="prompt-column"><div class="result-section"><div class="result-title"><span>生成的提示词</span><button class="tiny-button" id="regenerate">↻ 重新生成</button></div><div class="prompt-box" id="promptText"></div></div><div class="result-section"><div class="result-title"><span>结构化分镜</span><span class="format-pill">JSON</span></div><div class="shot-list" id="shotList"></div></div></div>
+            <div class="preview-column"><div class="video-frame"><video id="videoPreview" controls aria-label="参考视频预览"></video><div class="frame-badge">REFERENCE VIDEO</div></div><div class="video-info"><span id="videoName">未选择文件</span><span id="videoMeta">未知大小</span></div><div class="timeline"><div class="timeline-head"><span>镜头时间轴</span><span id="shotCount">0 个镜头</span></div><div class="timeline-track" id="timelineTrack"></div></div></div>
+            <div class="prompt-column"><div class="result-section"><div class="result-title"><span>生成的提示词</span><button class="tiny-button" id="regenerate" type="button">↻ 重新生成</button></div><div class="prompt-box" id="promptText" aria-live="polite"></div></div><div class="result-section"><div class="result-title"><span>结构化分镜</span><span class="format-pill">JSON</span></div><div class="shot-list" id="shotList"></div></div></div>
           </div>
         </section>
-        <section class="empty-state" id="emptyState"><div class="empty-illustration"><span>✦</span><span>▱</span><span>◌</span></div><h3>你的分析结果会出现在这里</h3><p>从一个短视频开始，获得可复用的分镜结构和生成提示词。</p></section>
+        <section class="empty-state" id="emptyState"><div class="empty-illustration"><span>◌</span><span>◉</span><span>◌</span></div><h3>从参考视频开始你的分镜分析</h3><p>上传一个视频，获取可复用的分镜结构和 AI 提示词。</p></section>
       </section>
-      <section id="projectsView" class="view"><div class="page-intro"><p class="eyebrow">PROJECT LIBRARY</p><h2>项目库</h2><p>最近的分析会保存在这里，方便继续编辑。</p></div><div class="project-placeholder"><div class="placeholder-icon">◫</div><h3>还没有保存的项目</h3><p>完成一次视频分析后，你的项目会出现在这里。</p></div></section>
-      <section id="templatesView" class="view"><div class="page-intro"><p class="eyebrow">PROMPT TEMPLATES</p><h2>提示词模板</h2><p>把常用的镜头语言保存成自己的模板。</p></div><div class="template-grid"><article><span>01</span><h3>电影感叙事</h3><p>适合人物、旅行和品牌故事。</p><button class="outline-button">即将推出</button></article><article><span>02</span><h3>产品展示</h3><p>突出材质、细节和镜头运动。</p><button class="outline-button">即将推出</button></article><article><span>03</span><h3>短视频广告</h3><p>适合 9:16 竖屏内容和快速切换。</p><button class="outline-button">即将推出</button></article></div></section>
+      <section id="projectsView" class="view"><div class="page-intro"><p class="eyebrow">PROJECT LIBRARY</p><h2>项目库</h2><p>项目库尚未实现，当前分析只存在于本次工作台页面。</p></div><div class="project-placeholder"><div class="placeholder-icon">▣</div><h3>项目持久化即将推出</h3><p>当前版本请使用“导出 JSON”保存分镜结果。</p></div></section>
+      <section id="templatesView" class="view"><div class="page-intro"><p class="eyebrow">PROMPT TEMPLATES</p><h2>提示词模板</h2><p>为常见的镜头类型准备可复用的模板。</p></div><div class="template-grid"><article><span>01</span><h3>电影感叙事</h3><p>适合人物、旅拍和品牌故事。</p><button class="outline-button" type="button">即将推出</button></article><article><span>02</span><h3>产品展示</h3><p>突出材质、细节和镜头运动。</p><button class="outline-button" type="button">即将推出</button></article><article><span>03</span><h3>短视频节奏</h3><p>适合 9:16 竖屏内容和快速切换。</p><button class="outline-button" type="button">即将推出</button></article></div></section>
     </main>
   </div>
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="app.js"></script>
 </body>
 </html>

@@ -1,19 +1,22 @@
-const API_BASE = window.VIDEOPROMPT_API || 'http://localhost:8000';
-const state = { file: null, shots: [], result: null, source: 'demo' };
+const API_BASE = (window.VIDEOPROMPT_API || 'http://localhost:8000').replace(/\/+$/, '');
+const state = { file: null, result: null, source: 'demo', objectUrl: null };
 const $ = (id) => document.getElementById(id);
+let activeRequest = 0;
+let toastTimer;
 
 function toast(message) {
   const el = $('toast');
   el.textContent = message;
   el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 2600);
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => el.classList.remove('show'), 2600);
 }
 
 function formatBytes(bytes) {
-  if (!bytes) return '—';
+  if (!bytes) return '未知大小';
   const units = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  return `${(bytes / Math.pow(1024, i)).toFixed(i ? 1 : 0)} ${units[i]}`;
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  return `${(bytes / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`;
 }
 
 function formatTime(seconds) {
@@ -23,26 +26,43 @@ function formatTime(seconds) {
   return `${String(minutes).padStart(2, '0')}:${remaining}`;
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#039;');
+}
+
+class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 function buildDemoResult(file) {
-  const name = file.name.replace(/\.[^/.]+$/, '');
   const shots = [
-    { index: 1, start: 0, end: 3, title: '环境建立', description: '主体位于画面中央，暖色自然光，缓慢推进镜头', evidence: { keyframeTime: 1.5 } },
-    { index: 2, start: 3, end: 7, title: '动作发展', description: '主体向右移动，低机位跟拍，背景出现浅景深', evidence: { keyframeTime: 5 } },
-    { index: 3, start: 7, end: 11, title: '情绪停留', description: '镜头轻微环绕，面部高光清晰，氛围安静克制', evidence: { keyframeTime: 9 } },
-    { index: 4, start: 11, end: 15, title: '收束镜头', description: '主体停下并看向镜头，慢慢拉远，保留环境声', evidence: { keyframeTime: 13 } },
+    { index: 1, start: 0, end: 3, title: '建立镜头', description: '主体位于环境中央，暖色自然光从侧面进入画面', evidence: { keyframeTime: 1.5 } },
+    { index: 2, start: 3, end: 7, title: '动作展开', description: '镜头缓慢向前推进，主体开始移动并与环境产生联系', evidence: { keyframeTime: 5 } },
+    { index: 3, start: 7, end: 11, title: '细节停留', description: '镜头轻微跟随，光线强调主体表面的材质细节', evidence: { keyframeTime: 9 } },
+    { index: 4, start: 11, end: 15, title: '收束镜头', description: '动作自然停下，镜头拉远保留完整的空间关系', evidence: { keyframeTime: 13 } },
   ].map((shot) => ({ ...shot, time: `${formatTime(shot.start)} — ${formatTime(shot.end)}` }));
   return {
     status: 'complete',
     filename: file.name,
     metadata: { size: file.size, duration: 15 },
     shots,
-    prompt: `电影感短片，${shots.map((shot) => shot.description).join('。随后')}。整体采用自然写实风格，细腻光影，稳定运动，画面节奏舒缓，保留真实环境声音。`,
+    prompt: `电影感分镜：${shots.map((shot) => shot.description).join('；')}。整体保持自然写实的质感、稳定的运动和连贯的镜头衔接。`,
   };
 }
 
 function normalizeResult(result) {
   return {
     ...result,
+    prompt: typeof result.prompt === 'string' ? result.prompt : '',
     shots: (result.shots || []).map((shot, index) => ({
       ...shot,
       index: shot.index || index + 1,
@@ -55,27 +75,31 @@ function normalizeResult(result) {
 function renderResult(file, result, source = 'demo') {
   state.file = file;
   state.result = normalizeResult(result);
-  state.shots = state.result.shots;
   state.source = source;
 
-  $('videoPreview').src = URL.createObjectURL(file);
+  if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+  state.objectUrl = URL.createObjectURL(file);
+  $('videoPreview').src = state.objectUrl;
   $('videoName').textContent = file.name;
   $('videoMeta').textContent = formatBytes(file.size);
   $('projectTitle').textContent = file.name.replace(/\.[^/.]+$/, '') || 'Untitled reference';
   $('promptText').textContent = state.result.prompt;
-  $('shotCount').textContent = `${state.shots.length} 个镜头 · ${source === 'api' ? '真实检测' : '演示数据'}`;
+  $('shotCount').textContent = `${state.result.shots.length} 个镜头 · ${source === 'api' ? '本地分析' : '演示模式'}`;
 
-  const duration = Number(state.result.metadata?.duration) || Math.max(...state.shots.map((shot) => shot.end || 0), 15);
-  $('timelineTrack').innerHTML = state.shots.map((shot) => {
-    const width = Math.max(((shot.end - shot.start) / duration) * 100, 5);
-    return `<div class="timeline-segment" style="width:${width}%" title="${shot.time}"><span>${String(shot.index).padStart(2, '0')}</span></div>`;
+  const lastShotEnd = Math.max(0, ...state.result.shots.map((shot) => Number(shot.end) || 0));
+  const duration = Number(state.result.metadata?.duration) || lastShotEnd || 15;
+  $('timelineTrack').innerHTML = state.result.shots.map((shot) => {
+    const start = Number(shot.start) || 0;
+    const end = Number(shot.end) || 0;
+    const width = Math.min(Math.max(((end - start) / duration) * 100, 5), 100);
+    return `<div class="timeline-segment" style="width:${width}%" title="${escapeHtml(shot.time)}"><span>${escapeHtml(String(shot.index).padStart(2, '0'))}</span></div>`;
   }).join('');
 
-  $('shotList').innerHTML = state.shots.map((shot) => `
+  $('shotList').innerHTML = state.result.shots.map((shot) => `
     <div class="shot-item">
-      <div class="shot-index">${String(shot.index).padStart(2, '0')}</div>
-      <div><b>${shot.title} <span style="color:#6f788b;font-weight:400">${shot.time}</span></b>
-      <small>${shot.description}</small></div>
+      <div class="shot-index">${escapeHtml(String(shot.index).padStart(2, '0'))}</div>
+      <div><b>${escapeHtml(shot.title)} <span class="shot-time">${escapeHtml(shot.time)}</span></b>
+      <small>${escapeHtml(shot.description)}</small></div>
     </div>`).join('');
 
   $('analysisPanel').classList.remove('hidden');
@@ -87,29 +111,65 @@ async function analyzeWithApi(file) {
   const form = new FormData();
   form.append('file', file);
   const response = await fetch(`${API_BASE}/api/analyze`, { method: 'POST', body: form });
-  if (!response.ok) throw new Error(await response.text());
-  return response.json();
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const body = await response.json();
+      if (typeof body?.detail === 'string' && body.detail.trim()) detail = body.detail;
+    } catch (_) { /* keep status */ }
+    throw new ApiError(detail, response.status);
+  }
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (_) {
+    throw new ApiError('分析服务返回了无效响应', 502);
+  }
+  if (!payload || !Array.isArray(payload.shots)) {
+    throw new ApiError('分析服务返回了无效响应', 502);
+  }
+  return payload;
+}
+
+function isSupportedVideo(file) {
+  const allowed = ['.mp4', '.mov', '.webm', '.m4v', '.avi'];
+  return file && allowed.includes(file.name.slice(file.name.lastIndexOf('.')).toLowerCase());
 }
 
 async function handleFile(file) {
-  if (!file || !file.type.startsWith('video/')) {
-    toast('请选择 MP4、MOV 或 WEBM 视频');
+  if (!isSupportedVideo(file)) {
+    toast('请选择 MP4、MOV、WEBM、M4V 或 AVI 视频');
     return;
   }
+  if (file.size > 200 * 1024 * 1024) {
+    toast('视频不能超过 200 MB');
+    return;
+  }
+  const requestId = ++activeRequest;
   toast('正在检测镜头并生成分镜…');
   try {
     const result = await analyzeWithApi(file);
+    if (requestId !== activeRequest) return;
     renderResult(file, result, 'api');
-    toast('分析完成，已生成真实镜头结果');
+    toast('分析完成，已生成结构化分镜');
   } catch (error) {
-    console.warn('API analysis unavailable, using demo fallback.', error);
+    if (requestId !== activeRequest) return;
+    console.warn('API analysis failed.', error);
+    if (error instanceof ApiError && error.status < 500) {
+      toast(`分析失败：${error.message}`);
+      return;
+    }
     renderResult(file, buildDemoResult(file), 'demo');
-    toast('后端未连接，已使用演示分析结果');
+    toast(error instanceof ApiError ? '分析服务异常，已切换到演示模式' : '后端未连接，已切换到演示模式');
   }
 }
 
 $('chooseVideo').addEventListener('click', () => $('videoInput').click());
-$('videoInput').addEventListener('change', (event) => handleFile(event.target.files[0]));
+$('videoInput').addEventListener('change', (event) => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  handleFile(file);
+});
 ['dragenter', 'dragover'].forEach((type) => $('dropzone').addEventListener(type, (event) => {
   event.preventDefault();
   $('dropzone').classList.add('dragging');
@@ -121,12 +181,21 @@ $('videoInput').addEventListener('change', (event) => handleFile(event.target.fi
 $('dropzone').addEventListener('drop', (event) => handleFile(event.dataTransfer.files[0]));
 $('copyPrompt').addEventListener('click', async () => {
   if (!state.result) return;
-  await navigator.clipboard.writeText(state.result.prompt);
-  toast('提示词已复制');
+  try {
+    await navigator.clipboard.writeText(state.result.prompt);
+    toast('提示词已复制');
+  } catch (_) {
+    toast('复制失败，请手动选择文本');
+  }
 });
 $('regenerate').addEventListener('click', () => {
   if (!state.result) return;
-  state.result.prompt += ' 画面保持主体一致，避免额外人物和文字叠加。';
+  const refinement = ' 保持主体一致，避免不必要的场景跳切。';
+  if (state.result.prompt.includes(refinement.trim())) {
+    toast('当前提示词已包含这项优化');
+    return;
+  }
+  state.result.prompt += refinement;
   $('promptText').textContent = state.result.prompt;
   toast('已生成新的提示词版本');
 });
@@ -135,18 +204,41 @@ $('exportJson').addEventListener('click', () => {
   const payload = { ...state.result, createdAt: new Date().toISOString() };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = `${state.result.filename || 'video-prompt'}-storyboard.json`;
+  const objectUrl = URL.createObjectURL(blob);
+  const safeName = String(state.result.filename || 'video-prompt')
+    .replace(/\.[^/.]+$/, '')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_') || 'video-prompt';
+  link.href = objectUrl;
+  link.download = `${safeName}-storyboard.json`;
+  document.body.appendChild(link);
   link.click();
-  URL.revokeObjectURL(link.href);
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
   toast('分镜 JSON 已导出');
 });
 $('newProject').addEventListener('click', () => {
+  activeRequest += 1;
+  if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+  state.file = null;
+  state.result = null;
+  state.objectUrl = null;
+  state.source = 'demo';
   $('videoInput').value = '';
+  $('videoPreview').removeAttribute('src');
+  $('videoPreview').load();
+  $('promptText').textContent = '';
+  $('timelineTrack').innerHTML = '';
+  $('shotList').innerHTML = '';
   $('analysisPanel').classList.add('hidden');
   $('emptyState').classList.remove('hidden');
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  toast('已创建新的分析');
+  toast('已创建新的分析项目');
+});
+window.addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
+    event.preventDefault();
+    $('videoInput').click();
+  }
 });
 document.querySelectorAll('.nav-item').forEach((button) => button.addEventListener('click', () => {
   document.querySelectorAll('.nav-item').forEach((item) => item.classList.remove('active'));
