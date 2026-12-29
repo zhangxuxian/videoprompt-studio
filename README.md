@@ -44,9 +44,28 @@ flowchart LR
 
 ## 快速开始
 
+### 获取代码
+
+```bash
+git clone https://github.com/zhangxuxian/videoprompt-studio.git
+cd video-prompt-studio
+```
+
+下面的命令都在仓库根目录开始执行。
+
 ### Docker Compose（推荐）
 
-需要 Docker。端口仅绑定本机 `127.0.0.1`。Windows PowerShell 与 macOS/Linux 分别运行：
+需要已安装并启动 Docker（Windows/macOS 用 Docker Desktop，Linux 用 Docker Engine 和 Compose 插件）。不配置视觉模型也可以直接启动；如需 AI 视觉描述，先在仓库根目录创建 `.env`：
+
+```powershell
+Copy-Item .env.example .env
+```
+
+```bash
+cp .env.example .env
+```
+
+打开 `.env` 填入 `VIDEO_PROMPT_VISION_API_KEY` 等配置（见下方“配置”）。端口仅绑定本机 `127.0.0.1`。Windows PowerShell 与 macOS/Linux 分别运行：
 
 ```powershell
 ./start.ps1
@@ -84,7 +103,7 @@ python -m http.server 5173 --bind 127.0.0.1
 
 ## 配置
 
-复制 `.env.example` 为 `.env` 并填写视觉模型 API key 即可启用（`python-dotenv` 会自动读取，Docker Compose 也会使用根目录 `.env`）。未配置 key 时仍可运行，但只输出规则模板，界面会提示描述与画面无关。
+在仓库根目录复制 `.env.example` 为 `.env`，填写视觉模型 API key 即可启用（后端通过 `python-dotenv` 自动读取，Docker Compose 也会使用根目录 `.env`）。未配置 key 时仍可运行，但只输出规则模板，界面会提示描述与画面无关。
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
