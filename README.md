@@ -10,6 +10,14 @@ VideoPrompt Studio 是一个面向创作者和开发者的本地视频分镜 MVP
 
 [观看 1280×800 演示视频](docs/demo.mp4) · [获取 8 秒示例视频](docs/sample-walk.mp4)（合成素材，4 个镜头）
 
+## 样例
+
+实际运行截图：**34 秒视频、21 个镜头、全片抽样 39 帧**，每个镜头都由视觉模型生成了对应的画面描述。
+
+[![全片 21 个镜头的视觉分析截图](docs/examples/full-timeline-21-shots.png)](docs/examples/full-timeline-21-shots.png)
+
+[查看原图](docs/examples/full-timeline-21-shots.png)
+
 ## 功能
 
 - 支持 MP4、MOV、WEBM、M4V 和 AVI，校验扩展名与文件头，默认上限 200 MB
@@ -124,6 +132,7 @@ video-prompt-studio/
 ├── .env.example                       # 视觉模型配置示例
 ├── docs/demo.gif / demo.mp4           # 实际操作演示
 ├── docs/sample-walk.mp4               # 8 秒示例视频（4 个镜头）
+├── docs/examples/                      # 实际运行样例截图
 ├── .github/workflows/ci.yml           # GitHub Actions
 ├── docker-compose.yml, start.*        # 一键启动
 └── backend/requirements*.txt
