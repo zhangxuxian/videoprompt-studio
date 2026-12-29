@@ -16,12 +16,12 @@
         <button class="nav-item" data-view="projects" type="button" aria-controls="projectsView"><span>▣</span>项目库</button>
         <button class="nav-item" data-view="templates" type="button" aria-controls="templatesView"><span>✎</span>提示词模板</button>
       </nav>
-      <div class="sidebar-bottom"><div class="status-dot"></div><span>本地分析模式</span><button class="icon-button" title="设置（即将推出）" aria-label="设置（即将推出）" type="button" disabled>⚙</button></div>
+      <div class="sidebar-bottom"><div class="status-dot"></div><span>本地工作台</span><button class="icon-button" title="设置（即将推出）" aria-label="设置（即将推出）" type="button" disabled>⚙</button></div>
     </aside>
     <main class="main-content">
       <header class="topbar">
         <div><p class="eyebrow">VIDEO INTELLIGENCE WORKSPACE</p><h1>把参考视频变成提示词</h1></div>
-        <div class="top-actions"><span class="privacy"><span class="lock">●</span> 文件仅在本地处理</span><button class="outline-button" id="newProject" type="button">＋ 新建项目</button></div>
+        <div class="top-actions"><span class="privacy"><span class="lock">●</span> <span id="privacyLabel">默认本机处理 · 视觉分析可选</span></span><button class="outline-button" id="newProject" type="button">＋ 新建项目</button></div>
       </header>
       <section id="workspaceView" class="view active-view">
         <div class="hero-grid">
@@ -44,7 +44,7 @@
           <div class="panel-heading"><div><p class="eyebrow">ANALYSIS RESULT</p><h2 id="projectTitle">Untitled reference</h2></div><div class="heading-actions"><button class="ghost-button" id="exportJson" type="button">⇩ 导出 JSON</button><button class="primary-button small" id="copyPrompt" type="button">复制提示词</button></div></div>
           <div class="result-grid">
             <div class="preview-column"><div class="video-frame"><video id="videoPreview" controls aria-label="参考视频预览"></video><div class="frame-badge">REFERENCE VIDEO</div></div><div class="video-info"><span id="videoName">未选择文件</span><span id="videoMeta">未知大小</span></div><div class="timeline"><div class="timeline-head"><span>镜头时间轴</span><span id="shotCount">0 个镜头</span></div><div class="timeline-track" id="timelineTrack"></div></div></div>
-            <div class="prompt-column"><div class="result-section"><div class="result-title"><span>生成的提示词</span><button class="tiny-button" id="regenerate" type="button">↻ 重新生成</button></div><div class="prompt-box" id="promptText" aria-live="polite"></div></div><div class="result-section"><div class="result-title"><span>结构化分镜</span><span class="format-pill">JSON</span></div><div class="shot-list" id="shotList"></div></div></div>
+            <div class="prompt-column"><div class="result-section"><div class="result-title"><span>生成的提示词</span><button class="tiny-button" id="regenerate" type="button">↻ 重新生成</button></div><div class="prompt-box" id="promptText" aria-live="polite"></div><p id="analysisNotice" class="hidden" style="margin:10px 0 0;color:#ffbd89;font-size:11px;line-height:1.6"></p></div><div class="result-section"><div class="result-title"><span>结构化分镜</span><span class="format-pill">JSON</span></div><div class="shot-list" id="shotList"></div></div></div>
           </div>
         </section>
         <section class="empty-state" id="emptyState"><div class="empty-illustration"><span>◌</span><span>◉</span><span>◌</span></div><h3>从参考视频开始你的分镜分析</h3><p>上传一个视频，获取可复用的分镜结构和 AI 提示词。</p></section>

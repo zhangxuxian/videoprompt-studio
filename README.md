@@ -2,9 +2,9 @@
 
 > 将参考视频拆解为结构化分镜，并生成可复用的 AI 视频提示词。
 
-VideoPrompt Studio 是一个面向创作者和开发者的本地视频分镜 MVP（当前版本 `v0.3.0`）。上传参考视频后，它会读取元数据、检测镜头边界、输出镜头级 JSON，并生成可复制的中文提示词。
+VideoPrompt Studio 是一个面向创作者和开发者的本地视频分镜 MVP（当前版本 `v0.4.0`）。上传参考视频后，它会读取元数据、检测镜头边界；配置视觉模型后，会抽取关键帧按画面内容生成分镜和提示词，未配置时明确回退到规则模板。
 
-下图是实际运行录屏：上传示例视频、自动识别 4 个镜头、优化并复制提示词、导出 JSON。
+下图是实际运行录屏：上传示例视频、自动识别 4 个镜头、AI 描述画面、优化并复制提示词、导出 JSON。
 
 ![实际操作演示](docs/demo.gif)
 
@@ -15,6 +15,7 @@ VideoPrompt Studio 是一个面向创作者和开发者的本地视频分镜 MVP
 - 支持 MP4、MOV、WEBM、M4V 和 AVI，校验扩展名与文件头，默认上限 200 MB
 - 使用 `ffprobe` 读取时长、分辨率和帧率，使用 PySceneDetect 检测镜头切换
 - 输出包含时间范围、标题、描述和镜头中点时间的 JSON
+- 可选接入 OpenAI Responses API 兼容的视觉模型，逐个镜头分析关键帧，生成画面描述、关键词和光线信息
 - 生成并复制提示词，导出分镜 JSON
 - 前后端可分开本地运行；后端不可用时前端自动进入演示模式
 
@@ -25,11 +26,13 @@ flowchart LR
   UI[原生前端] -->|POST /api/analyze| API[FastAPI]
   API --> META[ffprobe 元数据]
   API --> SCENE[PySceneDetect 镜头检测]
-  META --> OUT[结构化分镜与提示词]
-  SCENE --> OUT
+  SCENE --> FRAMES[代表帧]
+  FRAMES --> VISION[可选视觉模型]
+  VISION --> OUT[结构化分镜与提示词]
+  META --> OUT
 ```
 
-原生 HTML/CSS/JavaScript · FastAPI/Uvicorn · PySceneDetect/OpenCV · Nginx · Docker Compose · pytest
+原生 HTML/CSS/JavaScript · FastAPI/Uvicorn · PySceneDetect/OpenCV · OpenAI Responses API 兼容视觉模型（可选） · Docker Compose · pytest
 
 ## 快速开始
 
@@ -73,10 +76,19 @@ python -m http.server 5173 --bind 127.0.0.1
 
 ## 配置
 
+复制 `.env.example` 为 `.env` 并填写视觉模型 API key 即可启用（`python-dotenv` 会自动读取，Docker Compose 也会使用根目录 `.env`）。未配置 key 时仍可运行，但只输出规则模板，界面会提示描述与画面无关。
+
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `VIDEO_PROMPT_MAX_UPLOAD_BYTES` | `209715200`（200 MB） | 上传文件的最大字节数；前端从 `/api/config` 读取并同步提示，超过时返回 `413` |
 | `VIDEO_PROMPT_ALLOWED_ORIGINS` | `*` | 允许的前端来源，多个来源用英文逗号分隔；Docker Compose 默认只允许本地前端地址 |
+| `VIDEO_PROMPT_VISION_API_KEY` | 未设置 | 视觉模型 API key；不设置则仅使用规则模板，不会发起外部请求 |
+| `VIDEO_PROMPT_VISION_BASE_URL` | `https://api.openai.com/v1` | 兼容 OpenAI Responses API 的服务地址，例如 API易为 `https://api.apiyi.com/v1` |
+| `VIDEO_PROMPT_VISION_MODEL` | `gpt-5.4-mini` | 支持图像输入的模型名称；API易还可用 `gpt-6.3-astra` 或 `gpt-5.4` |
+| `VIDEO_PROMPT_VISION_REASONING` | 空 | 可选推理强度，如 `low`；仅对支持的模型发送 |
+| `VIDEO_PROMPT_VISION_TIMEOUT_SECONDS` | `120` | 单次视觉模型请求超时秒数 |
+
+启用视觉模型后，每个镜头抽样的 1–2 张压缩 JPEG 关键帧（最多前 18 个镜头）会发送到 `VIDEO_PROMPT_VISION_BASE_URL` 指向的服务；完整视频不会上传，但关键帧仍可能包含敏感信息。
 
 ## API
 
@@ -84,7 +96,9 @@ python -m http.server 5173 --bind 127.0.0.1
 curl -X POST http://localhost:8000/api/analyze -F "file=@./sample.mp4"
 ```
 
-成功响应包含 `status`、`filename`、`metadata`、`shots`、`prompt` 和 `analysis`。`shots[]` 提供 `index`、`start`、`end`、`time`、`title`、`description` 与 `evidence.keyframeTime`；该时间取镜头中点，仅作为时间标记，不是已经抽取的关键帧图片。`analysis.sceneDetection` 为 `pyscenedetect` 或 `fallback`。当 `ffprobe` 不可用但镜头检测成功时，`metadata.duration` 会由镜头边界推导。校验失败返回 `400`，超出大小返回 `413`，无法解码返回 `422`。完整字段见 <http://localhost:8000/docs>。
+成功响应包含 `status`、`filename`、`metadata`、`shots`、`prompt` 和 `analysis`。`shots[]` 提供 `index`、`start`、`end`、`time`、`title`、`description` 与 `evidence.keyframeTime`；该时间取镜头中点，仅作为时间标记。视觉模型成功时 `shots[]` 还会包含 `keywords`、`camera`、`lighting`。
+
+`analysis.sceneDetection` 为 `pyscenedetect` 或 `fallback`；`analysis.descriptionSource` 为 `vision`、`mixed` 或 `template`；`analysis.visionStatus` 为 `disabled`、`ok`、`partial` 或 `error`，成功时附带 `visionModel`。当 `ffprobe` 不可用但镜头检测成功时，`metadata.duration` 会由镜头边界推导。校验失败返回 `400`，超出大小返回 `413`，无法解码返回 `422`。完整字段见 <http://localhost:8000/docs>。
 
 ## 测试
 
@@ -96,7 +110,7 @@ python -m pytest -q
 python -m ruff check .
 ```
 
-测试覆盖扩展名与文件头校验、上传清理、`ffprobe` 超时与缺失降级、镜头检测、JSON 输出和提示词生成。GitHub Actions 在 Python 3.11 与 3.12 上运行 Ruff 和 pytest，并启动真实 Docker Compose 服务，上传示例视频验证 4 个镜头和 `ffprobe` 元数据。
+测试覆盖扩展名与文件头校验、上传清理、`ffprobe` 超时与缺失降级、镜头检测、视觉模型配置与响应解析、结果合并、JSON 输出和提示词生成。GitHub Actions 在 Python 3.11 与 3.12 上运行 Ruff 和 pytest，并启动真实 Docker Compose 服务，上传示例视频验证 4 个镜头和 `ffprobe` 元数据。
 
 ## 项目结构（主要文件）
 
@@ -104,7 +118,9 @@ python -m ruff check .
 video-prompt-studio/
 ├── app.js / index.html / styles.css    # 原生前端
 ├── backend/main.py                    # FastAPI 分析接口
-├── backend/tests/test_main.py         # pytest
+├── backend/vision.py                  # 关键帧抽样与视觉模型调用
+├── backend/tests/                     # pytest
+├── .env.example                       # 视觉模型配置示例
 ├── docs/demo.gif / demo.mp4           # 实际操作演示
 ├── docs/sample-walk.mp4               # 8 秒示例视频（4 个镜头）
 ├── .github/workflows/ci.yml           # GitHub Actions
@@ -114,12 +130,13 @@ video-prompt-studio/
 
 ## 边界与后续
 
-- 当前镜头描述由规则模板生成，并非真正的视觉语义理解，也不包含 OCR、Whisper 或关键帧图片。
+- 未配置视觉模型或模型调用失败时，镜头描述回退为规则模板，界面会明确提示；此时描述与画面内容无关。
+- 视觉模型只读取每个镜头前/后段的 1–2 张代表帧，不分析音频/对白或完整时序，可能误判动作、人物或画风；第三方模型调用也会产生延迟和费用。
 - 后端不可用时展示的“演示模式”是固定的示例结果，不代表真实视频分析；导出的 JSON 会带 `source: "demo"`。
 - AVI 可以上传和分析，但浏览器能否预览取决于具体编码与浏览器支持。
 - 项目没有数据库、账号、异步任务队列或历史项目；上传文件会在分析结束后删除。
 - 默认 CORS 为 `*`，只适合本地演示；生产部署应限制来源并增加鉴权、限流。
-- 后续方向：可选视觉模型、关键帧缩略图、Whisper/OCR、异步任务、历史项目和对象存储。
+- 后续方向：更细的多帧时序理解、关键帧缩略图、Whisper/OCR、异步任务、历史项目和对象存储。
 
 ## License
 

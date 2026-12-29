@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import main
+from vision import VisionResult
 
 client = TestClient(main.app)
 
@@ -23,14 +24,14 @@ def test_health_includes_release_version():
     assert response.json() == {
         "status": "ok",
         "service": "videoprompt-api",
-        "version": "0.3.0",
+        "version": "0.4.0",
     }
 
 
 def test_config_exposes_upload_limit():
     response = client.get("/api/config")
     assert response.status_code == 200
-    assert response.json() == {"maxUploadBytes": main.MAX_UPLOAD_BYTES}
+    assert response.json() == {"maxUploadBytes": main.MAX_UPLOAD_BYTES, "visionEnabled": False}
 
 
 def test_rejects_unsupported_extension():
@@ -89,8 +90,64 @@ def test_build_shots_keeps_detected_scene_boundaries(monkeypatch):
 
 
 def test_build_prompt_has_safe_empty_fallback():
-    assert "电影感短片" in main.build_prompt([])
-    assert "电影感分镜" in main.build_prompt([{"description": "主体向前移动"}])
+    assert "视频分镜提示词" in main.build_prompt([])
+    generic = main.build_prompt([{"description": "主体向前移动"}])
+    assert "通用分镜模板" in generic
+    assert "主体向前移动" in generic
+    visual = main.build_prompt(
+        [{"title": "橘猫跃上窗台", "description": "一只橘猫从木椅跃向采光的窗台。"}],
+        description_source="vision",
+    )
+    assert "橘猫" in visual
+    assert "通用分镜模板" not in visual
+    assert "。；" not in visual
+    assert "。。" not in visual
+
+
+def test_analyze_applies_vision_descriptions(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "probe_video",
+        lambda _path: {"duration": 4.0, "width": 1280, "height": 720, "frameRate": "24/1"},
+    )
+    monkeypatch.setattr(main, "detect_scenes", lambda _path: [(0.0, 2.0), (2.0, 4.0)])
+    seen_spans = {}
+
+    def fake_describe(_path, spans):
+        seen_spans["value"] = spans
+        return VisionResult(
+            status="ok",
+            model="vision-test",
+            descriptions={
+                1: {
+                    "title": "橘猫跃上窗台",
+                    "description": "一只橘猫从木椅跃向采光的窗台。",
+                    "keywords": ["橘猫", "窗台"],
+                },
+                2: {
+                    "title": "窗边花朵轻轻摇动",
+                    "description": "窗台上的白色小花在风里摆动，背景是暖色窗帘。",
+                },
+            },
+        )
+
+    monkeypatch.setattr(main, "describe_shots", fake_describe)
+    response = client.post(
+        "/api/analyze",
+        files={"file": ("cats.mp4", MP4_PAYLOAD, "video/mp4")},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert seen_spans["value"] == [(0.0, 2.0), (2.0, 4.0)]
+    assert payload["shots"][0]["title"] == "橘猫跃上窗台"
+    assert payload["shots"][0]["keywords"] == ["橘猫", "窗台"]
+    assert payload["shots"][1]["title"] == "窗边花朵轻轻摇动"
+    assert payload["analysis"]["descriptionSource"] == "vision"
+    assert payload["analysis"]["visionStatus"] == "ok"
+    assert payload["analysis"]["visionModel"] == "vision-test"
+    assert "橘猫" in payload["prompt"]
+    assert "建立镜头" not in payload["prompt"]
 
 
 def test_rejects_upload_above_configured_limit(monkeypatch):

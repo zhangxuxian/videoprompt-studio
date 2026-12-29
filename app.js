@@ -4,13 +4,14 @@ const $ = (id) => document.getElementById(id);
 let activeRequest = 0;
 let toastTimer;
 let maxUploadBytes = 200 * 1024 * 1024;
+let visionEnabled = false;
 
-function toast(message) {
+function toast(message, duration = 2600) {
   const el = $('toast');
   el.textContent = message;
   el.classList.add('show');
   window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => el.classList.remove('show'), 2600);
+  toastTimer = window.setTimeout(() => el.classList.remove('show'), duration);
 }
 
 function formatBytes(bytes) {
@@ -30,9 +31,16 @@ async function loadServerConfig() {
     const response = await fetch(`${API_BASE}/api/config`);
     if (!response.ok) return;
     const config = await response.json();
-    if (!Number.isFinite(config.maxUploadBytes) || config.maxUploadBytes <= 0) return;
-    maxUploadBytes = config.maxUploadBytes;
-    $('uploadLimit').textContent = `最大 ${formatUploadLimit(maxUploadBytes)}`;
+    if (Number.isFinite(config.maxUploadBytes) && config.maxUploadBytes > 0) {
+      maxUploadBytes = config.maxUploadBytes;
+      $('uploadLimit').textContent = `最大 ${formatUploadLimit(maxUploadBytes)}`;
+    }
+    if (typeof config.visionEnabled === 'boolean') {
+      visionEnabled = config.visionEnabled;
+      $('privacyLabel').textContent = config.visionEnabled
+        ? '已启用视觉模型 · 将发送关键帧'
+        : '默认本机处理 · 视觉分析可选';
+    }
   } catch (_) { /* keep the default limit when the API is offline */ }
 }
 
@@ -70,11 +78,11 @@ function buildDemoResult(file) {
   return {
     status: 'demo',
     source: 'demo',
-    analysis: { sceneDetection: 'demo' },
+    analysis: { sceneDetection: 'demo', descriptionSource: 'demo' },
     filename: file.name,
     metadata: { size: file.size, duration: 15 },
     shots,
-    prompt: `电影感分镜：${shots.map((shot) => shot.description).join('；')}。整体保持自然写实的质感、稳定的运动和连贯的镜头衔接。`,
+    prompt: `视频分镜提示词：${shots.map((shot) => shot.description).join('；')}。保持主体造型、场景、光线与画面风格在各镜头间一致，镜头顺序与节奏自然连贯。`,
   };
 }
 
@@ -102,10 +110,27 @@ function renderResult(file, result, source = 'demo') {
   $('videoMeta').textContent = formatBytes(file.size);
   $('projectTitle').textContent = file.name.replace(/\.[^/.]+$/, '') || 'Untitled reference';
   $('promptText').textContent = state.result.prompt;
-  const analysisLabel = source !== 'api'
-    ? '演示模式'
-    : (state.result.analysis?.sceneDetection === 'fallback' ? '单镜头回退' : '本地分析');
+  const analysis = state.result.analysis || {};
+  let analysisLabel = '演示模式';
+  if (source === 'api') {
+    if (analysis.descriptionSource === 'vision') analysisLabel = 'AI 视觉描述';
+    else if (analysis.descriptionSource === 'mixed') analysisLabel = '部分视觉描述';
+    else analysisLabel = '规则模板';
+    if (analysis.sceneDetection === 'fallback') analysisLabel += ' · 单镜头回退';
+  }
   $('shotCount').textContent = `${state.result.shots.length} 个镜头 · ${analysisLabel}`;
+  let notice = '';
+  if (source === 'demo') {
+    notice = '演示模式为固定的示例结果，不代表当前上传视频的内容。';
+  } else if (analysis.descriptionSource === 'mixed') {
+    notice = '部分镜头已由视觉模型描述，其余仍为规则模板。';
+  } else if (analysis.descriptionSource !== 'vision') {
+    notice = analysis.visionStatus === 'error'
+      ? '视觉模型调用失败，当前回退为规则模板；请检查后端日志和视觉模型配置。'
+      : '当前未启用视觉模型，镜头描述来自规则模板，与画面内容无关；请配置视觉模型后重新分析。';
+  }
+  $('analysisNotice').textContent = notice;
+  $('analysisNotice').classList.toggle('hidden', !notice);
 
   const lastShotEnd = Math.max(0, ...state.result.shots.map((shot) => Number(shot.end) || 0));
   const duration = Number(state.result.metadata?.duration) || lastShotEnd || 15;
@@ -142,6 +167,8 @@ function clearResultView() {
   $('shotCount').textContent = '0 个镜头';
   $('timelineTrack').innerHTML = '';
   $('shotList').innerHTML = '';
+  $('analysisNotice').textContent = '';
+  $('analysisNotice').classList.add('hidden');
   $('analysisPanel').classList.add('hidden');
   $('emptyState').classList.remove('hidden');
 }
@@ -200,7 +227,10 @@ async function handleFile(file) {
   }
   const requestId = ++activeRequest;
   clearResultView();
-  toast('正在检测镜头并生成分镜…');
+  toast(
+    visionEnabled ? '正在抽取关键帧并请求视觉模型，可能需要几十秒…' : '正在检测镜头并生成分镜…',
+    120000,
+  );
   try {
     const result = await analyzeWithApi(file);
     if (requestId !== activeRequest) return;

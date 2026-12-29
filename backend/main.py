@@ -9,19 +9,23 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, Any
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from vision import describe_shots, get_vision_config
+
 ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT.parent / ".env")
 UPLOAD_DIR = ROOT / "data" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 MAX_UPLOAD_BYTES = int(os.getenv("VIDEO_PROMPT_MAX_UPLOAD_BYTES", str(200 * 1024 * 1024)))
 MULTIPART_OVERHEAD_BYTES = 64 * 1024
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".webm", ".m4v", ".avi"}
 FFPROBE_TIMEOUT_SECONDS = 15
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 SHOT_TEMPLATES = (
     ("建立镜头", "用环境或主体建立空间关系，确定构图、光线和画面基调"),
     ("动作展开", "跟随主体动作并保持方向连贯，交代动作与环境的关系"),
@@ -72,9 +76,9 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/config")
-def public_config() -> dict[str, int]:
-    """Expose the upload limit so the frontend can validate before uploading."""
-    return {"maxUploadBytes": MAX_UPLOAD_BYTES}
+def public_config() -> dict[str, int | bool]:
+    """Expose non-secret frontend settings."""
+    return {"maxUploadBytes": MAX_UPLOAD_BYTES, "visionEnabled": get_vision_config() is not None}
 
 
 def has_supported_video_signature(header: bytes) -> bool:
@@ -198,16 +202,27 @@ def detect_scenes(path: Path) -> list[tuple[float, float]]:
         return []
 
 
-def build_prompt(shots: list[dict[str, Any]]) -> str:
-    """Build a reusable Chinese prompt from the structured shot descriptions."""
+def build_prompt(shots: list[dict[str, Any]], description_source: str = "template") -> str:
+    """Build a reusable prompt from content-aware or template shot descriptions."""
     descriptions = [shot["description"] for shot in shots if shot.get("description")]
     if not descriptions:
-        return "电影感短片，保持主体连续，使用自然光和稳定的镜头运动，输出清晰而真实的画面。"
-    return (
-        "电影感分镜："
-        + "；".join(descriptions)
-        + "。整体保持自然写实的质感、稳定的运动和连贯的镜头衔接。"
-    )
+        return "视频分镜提示词：保持主体连续，使用稳定的镜头运动，输出清晰而连贯的画面。"
+    if description_source == "template":
+        lead = "通用分镜模板（未配置视觉模型）："
+    elif description_source == "mixed":
+        lead = "视频分镜提示词（部分镜头为规则模板）："
+    else:
+        lead = "视频分镜提示词："
+    if description_source in {"vision", "mixed"}:
+        parts = [
+            f"镜头 {index}「{shot.get('title') or '未命名镜头'}」：{shot['description']}"
+            for index, shot in enumerate(shots, start=1)
+            if shot.get("description")
+        ]
+    else:
+        parts = descriptions
+    parts = [part.strip().rstrip("。.!！?？;；，, ") for part in parts]
+    return lead + "；".join(parts) + "。保持主体造型、场景、光线与画面风格在各镜头间一致，镜头顺序与节奏自然连贯。"
 
 
 def build_shots(
@@ -290,13 +305,32 @@ async def analyze_video(file: Annotated[UploadFile, File(...)]) -> dict[str, Any
             # still determine it from the decoded video.
             metadata["duration"] = round(max(end for _, end in scenes), 3)
         shots = build_shots(destination, metadata, scenes=scenes)
+        shot_spans = [(shot["start"], shot["end"]) for shot in shots]
+        vision = await run_in_threadpool(describe_shots, destination, shot_spans)
+        for shot in shots:
+            description = vision.descriptions.get(shot["index"])
+            if description:
+                shot.update(description)
+        if not vision.descriptions:
+            description_source = "template"
+        elif len(vision.descriptions) == len(shots):
+            description_source = "vision"
+        else:
+            description_source = "mixed"
+        analysis: dict[str, Any] = {
+            "sceneDetection": "pyscenedetect" if scenes else "fallback",
+            "descriptionSource": description_source,
+            "visionStatus": vision.status,
+        }
+        if vision.model:
+            analysis["visionModel"] = vision.model
         return {
             "status": "complete",
             "filename": file.filename,
             "metadata": {**metadata, "size": size},
             "shots": shots,
-            "prompt": build_prompt(shots),
-            "analysis": {"sceneDetection": "pyscenedetect" if scenes else "fallback"},
+            "prompt": build_prompt(shots, description_source),
+            "analysis": analysis,
         }
     finally:
         # The MVP is stateless. Remove the temporary upload after analysis so a
