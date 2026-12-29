@@ -1,91 +1,114 @@
 # VideoPrompt Studio
 
-> 从参考视频反推镜头结构与可复用提示词的开源工具。
+Open-source MVP for reverse-engineering reference videos into structured shot breakdowns and reusable AI video prompts.
 
-VideoPrompt Studio 面向需要分析参考视频、整理镜头语言和编写 AI 视频提示词的创作者。它会把视频拆解成镜头级信息，帮助用户理解主体、动作、场景、构图、光线和运镜，并生成可继续编辑的提示词。
+![VideoPrompt Studio demo](docs/demo.svg)
 
-## 当前状态
+## What it does
 
-项目现在是一个可运行的 v0.2.0 MVP。
+VideoPrompt Studio accepts a short reference video, detects shot boundaries, extracts basic media metadata, and returns an editable storyboard JSON plus a reusable prompt. The frontend keeps working in demo mode when the local API is unavailable.
 
-已经完成：
+### Highlights
 
-- 本地视频上传和预览
-- 拖拽上传
-- FastAPI 上传接口
-- ffprobe 视频元数据读取
-- PySceneDetect 镜头切换检测
-- 镜头时间线和结构化分镜展示
-- 提示词复制
-- 分镜 JSON 导出
-- 后端不可用时自动回退到演示分析
+- MP4, MOV, WebM, M4V, and AVI uploads
+- ffprobe metadata extraction for duration, dimensions, frame rate, and size
+- PySceneDetect shot boundary detection with a safe fallback
+- Structured shot JSON with time ranges, descriptions, and keyframe timestamps
+- Copyable prompt and downloadable storyboard JSON
+- Upload validation, HTML escaping, temporary-file cleanup, and configurable CORS
+- Docker Compose setup with a static frontend, Nginx, and FastAPI
 
-正在开发：
+## Architecture
 
-- Whisper 语音识别
-- PaddleOCR 字幕识别
-- 视觉模型镜头分析
-- 关键帧文件生成和证据预览
-- PostgreSQL 结果持久化
-- Redis 和 Celery 异步任务
+flowchart LR
+  UI[Static frontend] -->|POST /api/analyze| API[FastAPI]
+  API --> META[ffprobe metadata]
+  API --> SCENE[PySceneDetect]
+  META --> JSON[Storyboard JSON]
+  SCENE --> JSON
+  JSON --> UI
 
-## 项目结构
+The current release is intentionally self-contained. Vision-language analysis, OCR, speech recognition, persistence, and asynchronous jobs are planned extensions.
 
-~~~text
-video-prompt-studio/
-├── index.html
-├── styles.css
-├── app.js
-├── backend/
-│   ├── main.py
-│   └── requirements.txt
-├── LICENSE
-├── CONTRIBUTING.md
-├── SECURITY.md
-└── README.md
-~~~
+## Quick start
 
-## 本地运行
+### Docker Compose
 
-### 运行前端原型
+Requires Docker Desktop.
 
-~~~powershell
-python -m http.server 5173
-~~~
+    docker compose up --build
 
-打开 <http://localhost:5173>。
+Open http://localhost:5173. The API health endpoint is available at http://localhost:8000/health.
 
-### 运行后端
+Stop the stack with:
 
-~~~powershell
-cd backend
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
-~~~
+    docker compose down
 
-健康检查地址是 <http://localhost:8000/health>。
+On Windows PowerShell, you can also run ./start.ps1. On macOS or Linux, run ./start.sh.
 
-前端会优先请求 localhost:8000/api/analyze。如果后端未启动，上传仍可使用演示数据完成界面体验。
+### Local development
 
-## 分析流程
+Requires Python 3.11+ and FFmpeg with ffprobe on PATH.
 
-~~~text
-上传视频
-  ↓
-保存临时文件
-  ↓
-ffprobe 读取时长和尺寸
-  ↓
-PySceneDetect 检测镜头切换
-  ↓
-生成镜头级 JSON 和基础提示词
-  ↓
-前端展示、编辑和导出
-~~~
+Start the API:
 
-## 许可证
+    cd backend
+    python -m venv .venv
+    # Windows: .\.venv\Scripts\Activate.ps1
+    # macOS/Linux: source .venv/bin/activate
+    pip install -r requirements.txt
+    uvicorn main:app --reload --port 8000
 
-本项目使用 MIT License，详情见 [LICENSE](LICENSE)。
+In a second terminal, serve the frontend:
 
+    python -m http.server 5173
+
+Open http://localhost:5173. Set window.VIDEOPROMPT_API before loading the frontend when the API is hosted elsewhere.
+
+## API example
+
+    curl -X POST http://localhost:8000/api/analyze -F "file=@./sample.mp4"
+
+The response contains status, filename, metadata, shots, and prompt fields. Each shot includes an index, time range, title, description, and evidence keyframe timestamp.
+
+## Tests
+
+Install the backend requirements, then run:
+
+    pytest -q
+
+The suite covers health checks, file validation, upload-size limits, fallback analysis, scene boundaries, and structured response generation.
+
+## Repository layout
+
+    video-prompt-studio/
+    ├── index.html
+    ├── styles.css
+    ├── app.js
+    ├── backend/main.py
+    ├── backend/requirements.txt
+    ├── backend/Dockerfile
+    ├── backend/tests/test_main.py
+    ├── docs/demo.svg
+    ├── docker-compose.yml
+    ├── Dockerfile.frontend
+    ├── nginx.conf
+    ├── start.ps1
+    ├── start.sh
+    ├── .github/workflows/ci.yml
+    └── README.md
+
+## Limitations and roadmap
+
+- The MVP uses deterministic placeholder descriptions for shot content. A vision-language model can be connected later.
+- Uploaded files are analyzed during the request and removed afterward. There is no account, database, or job history yet.
+- Production deployments should narrow CORS and add authentication, rate limiting, and object storage.
+- Planned work includes keyframe previews, OCR, Whisper transcription, asynchronous jobs, and persisted projects.
+
+## Resume-ready summary
+
+Built an open-source video reverse-engineering MVP with a vanilla JavaScript frontend, FastAPI analysis API, ffprobe metadata extraction, PySceneDetect shot segmentation, structured storyboard JSON, Docker Compose deployment, and pytest coverage.
+
+## License
+
+MIT
