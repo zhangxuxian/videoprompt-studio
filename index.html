@@ -18,10 +18,11 @@
       </nav>
       <div class="sidebar-bottom"><div class="status-dot"></div><span>本地分析模式</span><button class="icon-button" title="设置">⚙</button></div>
     </aside>
-
     <main class="main-content">
-      <header class="topbar"><div><p class="eyebrow">VIDEO INTELLIGENCE WORKSPACE</p><h1>反推你的下一条视频</h1></div><div class="top-actions"><span class="privacy"><span class="lock">⌁</span> 文件留在本地</span><button class="outline-button" id="newProject">＋ 新建分析</button></div></header>
-
+      <header class="topbar">
+        <div><p class="eyebrow">VIDEO INTELLIGENCE WORKSPACE</p><h1>反推你的下一条视频</h1></div>
+        <div class="top-actions"><span class="privacy"><span class="lock">⌁</span> 文件留在本地</span><button class="outline-button" id="newProject">＋ 新建分析</button></div>
+      </header>
       <section id="workspaceView" class="view active-view">
         <div class="hero-grid">
           <section class="upload-card" id="dropzone">
@@ -31,9 +32,14 @@
             <button class="primary-button" id="chooseVideo">选择视频 <span>⌘ O</span></button>
             <div class="upload-meta"><span>MP4 · MOV · WEBM</span><span>建议小于 200 MB</span></div>
           </section>
-          <section class="quick-card"><div class="section-label">分析能力</div><div class="capability"><span class="cap-icon violet">◈</span><div><b>镜头级理解</b><small>检测切点、构图与运镜</small></div></div><div class="capability"><span class="cap-icon cyan">◉</span><div><b>视觉元素提取</b><small>主体、动作、光线与氛围</small></div></div><div class="capability"><span class="cap-icon orange">✧</span><div><b>提示词生成</b><small>输出可直接复用的结构化文本</small></div></div><div class="local-note">◉ 当前为演示模式，上传后使用本地模拟分析</div></section>
+          <section class="quick-card">
+            <div class="section-label">分析能力</div>
+            <div class="capability"><span class="cap-icon violet">◈</span><div><b>镜头级理解</b><small>检测切点、构图与运镜</small></div></div>
+            <div class="capability"><span class="cap-icon cyan">◉</span><div><b>视觉元素提取</b><small>主体、动作、光线与氛围</small></div></div>
+            <div class="capability"><span class="cap-icon orange">✧</span><div><b>提示词生成</b><small>输出可直接复用的结构化文本</small></div></div>
+            <div class="local-note">◉ 后端在线时执行真实镜头检测，否则自动使用演示数据</div>
+          </section>
         </div>
-
         <section class="analysis-panel hidden" id="analysisPanel">
           <div class="panel-heading"><div><p class="eyebrow">ANALYSIS RESULT</p><h2 id="projectTitle">Untitled reference</h2></div><div class="heading-actions"><button class="ghost-button" id="exportJson">↓ 导出 JSON</button><button class="primary-button small" id="copyPrompt">复制提示词</button></div></div>
           <div class="result-grid">
@@ -43,7 +49,6 @@
         </section>
         <section class="empty-state" id="emptyState"><div class="empty-illustration"><span>✦</span><span>▱</span><span>◌</span></div><h3>你的分析结果会出现在这里</h3><p>从一个短视频开始，获得可复用的分镜结构和生成提示词。</p></section>
       </section>
-
       <section id="projectsView" class="view"><div class="page-intro"><p class="eyebrow">PROJECT LIBRARY</p><h2>项目库</h2><p>最近的分析会保存在这里，方便继续编辑。</p></div><div class="project-placeholder"><div class="placeholder-icon">◫</div><h3>还没有保存的项目</h3><p>完成一次视频分析后，你的项目会出现在这里。</p></div></section>
       <section id="templatesView" class="view"><div class="page-intro"><p class="eyebrow">PROMPT TEMPLATES</p><h2>提示词模板</h2><p>把常用的镜头语言保存成自己的模板。</p></div><div class="template-grid"><article><span>01</span><h3>电影感叙事</h3><p>适合人物、旅行和品牌故事。</p><button class="outline-button">即将推出</button></article><article><span>02</span><h3>产品展示</h3><p>突出材质、细节和镜头运动。</p><button class="outline-button">即将推出</button></article><article><span>03</span><h3>短视频广告</h3><p>适合 9:16 竖屏内容和快速切换。</p><button class="outline-button">即将推出</button></article></div></section>
     </main>
