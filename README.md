@@ -4,7 +4,11 @@
 
 VideoPrompt Studio 是一个面向创作者和开发者的本地视频分镜 MVP（当前版本 `v0.3.0`）。上传参考视频后，它会读取元数据、检测镜头边界、输出镜头级 JSON，并生成可复制的中文提示词。
 
-![VideoPrompt Studio 界面示意](docs/demo.svg)
+下图是实际运行录屏：上传示例视频、自动识别 4 个镜头、优化并复制提示词、导出 JSON。
+
+![实际操作演示](docs/demo.gif)
+
+[观看 1280×800 演示视频](docs/demo.mp4) · [获取 8 秒示例视频](docs/sample-walk.mp4)（合成素材，4 个镜头）
 
 ## 功能
 
@@ -90,7 +94,7 @@ python -m pytest -q
 python -m ruff check .
 ```
 
-测试覆盖上传校验与清理、`ffprobe` 超时与缺失降级、镜头检测、JSON 输出和提示词生成。GitHub Actions 在 Python 3.11 与 3.12 上运行 Ruff 和 pytest。
+测试覆盖上传校验与清理、`ffprobe` 超时与缺失降级、镜头检测、JSON 输出和提示词生成。GitHub Actions 在 Python 3.11 与 3.12 上运行 Ruff 和 pytest，并启动真实 Docker Compose 服务，上传示例视频验证 4 个镜头和 `ffprobe` 元数据。
 
 ## 项目结构（主要文件）
 
@@ -99,7 +103,8 @@ video-prompt-studio/
 ├── app.js / index.html / styles.css    # 原生前端
 ├── backend/main.py                    # FastAPI 分析接口
 ├── backend/tests/test_main.py         # pytest
-├── docs/demo.svg                      # 界面示意
+├── docs/demo.gif / demo.mp4           # 实际操作演示
+├── docs/sample-walk.mp4               # 8 秒示例视频（4 个镜头）
 ├── .github/workflows/ci.yml           # GitHub Actions
 ├── docker-compose.yml, start.*        # 一键启动
 └── backend/requirements*.txt
@@ -111,10 +116,6 @@ video-prompt-studio/
 - 项目没有数据库、账号、异步任务队列或历史项目；上传文件会在分析结束后删除。
 - 默认 CORS 为 `*`，只适合本地演示；生产部署应限制来源并增加鉴权、限流。
 - 后续方向：可选视觉模型、关键帧缩略图、Whisper/OCR、异步任务、历史项目和对象存储。
-
-## 简历描述
-
-> 基于原生 JavaScript、FastAPI 和 PySceneDetect 开发视频分镜分析工具，完成视频上传、ffprobe 元数据提取、镜头切分、结构化 JSON 输出、提示词生成、前后端联调、Docker Compose 部署和 pytest 自动化测试。
 
 ## License
 
