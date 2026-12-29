@@ -24,7 +24,7 @@ def test_health_includes_release_version():
     assert response.json() == {
         "status": "ok",
         "service": "videoprompt-api",
-        "version": "0.4.0",
+        "version": "0.5.0",
     }
 
 
@@ -118,6 +118,7 @@ def test_analyze_applies_vision_descriptions(monkeypatch):
         return VisionResult(
             status="ok",
             model="vision-test",
+            sampled_frames=4,
             descriptions={
                 1: {
                     "title": "橘猫跃上窗台",
@@ -146,6 +147,11 @@ def test_analyze_applies_vision_descriptions(monkeypatch):
     assert payload["analysis"]["descriptionSource"] == "vision"
     assert payload["analysis"]["visionStatus"] == "ok"
     assert payload["analysis"]["visionModel"] == "vision-test"
+    assert payload["analysis"]["coverage"] == {
+        "sampledFrames": 4,
+        "sampledShots": 2,
+        "totalShots": 2,
+    }
     assert "橘猫" in payload["prompt"]
     assert "建立镜头" not in payload["prompt"]
 

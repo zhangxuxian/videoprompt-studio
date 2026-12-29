@@ -120,16 +120,25 @@ function renderResult(file, result, source = 'demo') {
   }
   $('shotCount').textContent = `${state.result.shots.length} 个镜头 · ${analysisLabel}`;
   let notice = '';
+  let noticeColor = '#ffbd89';
+  const coverage = analysis.coverage || {};
+  const frames = Number(coverage.sampledFrames) || 0;
   if (source === 'demo') {
     notice = '演示模式为固定的示例结果，不代表当前上传视频的内容。';
+  } else if (analysis.descriptionSource === 'vision') {
+    notice = `视觉模型覆盖全片 ${coverage.sampledShots ?? state.result.shots.length}/${coverage.totalShots ?? state.result.shots.length} 个镜头${frames ? `，抽样 ${frames} 帧` : ''}（不含音频）。`;
+    noticeColor = '#8fdecb';
   } else if (analysis.descriptionSource === 'mixed') {
-    notice = '部分镜头已由视觉模型描述，其余仍为规则模板。';
+    const analyzed = coverage.sampledShots ?? 0;
+    const total = coverage.totalShots ?? state.result.shots.length;
+    notice = `视觉模型覆盖 ${analyzed}/${total} 个镜头${frames ? `，抽样 ${frames} 帧` : ''}，其余回退规则模板。`;
   } else if (analysis.descriptionSource !== 'vision') {
     notice = analysis.visionStatus === 'error'
       ? '视觉模型调用失败，当前回退为规则模板；请检查后端日志和视觉模型配置。'
       : '当前未启用视觉模型，镜头描述来自规则模板，与画面内容无关；请配置视觉模型后重新分析。';
   }
   $('analysisNotice').textContent = notice;
+  $('analysisNotice').style.color = noticeColor;
   $('analysisNotice').classList.toggle('hidden', !notice);
 
   const lastShotEnd = Math.max(0, ...state.result.shots.map((shot) => Number(shot.end) || 0));

@@ -82,12 +82,36 @@ def test_describe_shots_sends_keyframes_and_parses_response(monkeypatch):
 
     assert result.status == "ok"
     assert result.model == "vision-test"
+    assert result.sampled_frames == 4
     assert seen["model"] == "vision-test"
     assert len(seen["images"]) == 4
     assert seen["images"][0]["image_url"].startswith("data:image/jpeg;base64,")
     assert "镜头 1" in seen["labels"][0]
     assert result.descriptions[1]["title"] == "雨夜行人走过灯下"
     assert result.descriptions[2]["camera"] == "固定"
+
+
+def test_frame_allocation_covers_all_shots_and_scales_with_duration():
+    counts = vision._allocate_frame_counts(
+        [(0.0, 1.0), (1.0, 4.0), (4.0, 10.0), (10.0, 22.0)],
+        96,
+    )
+    assert len(counts) == 4
+    assert all(count >= 1 for count in counts)
+    assert counts[3] > counts[1]
+    assert sum(counts) <= 96
+
+    limited = vision._allocate_frame_counts([(0.0, 1.0)] * 6, 3)
+    assert limited == [1, 1, 1, 1, 1, 1]
+
+
+def test_sample_times_span_each_shot():
+    times = vision._sample_times(10.0, 20.0, 4)
+    assert len(times) == 4
+    assert times == sorted(times)
+    assert 10.0 < times[0] < times[-1] < 20.0
+    assert times[0] < 11.0
+    assert times[-1] > 19.0
 
 
 def test_describe_shots_marks_partial_result(monkeypatch):

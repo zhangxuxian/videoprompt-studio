@@ -2,7 +2,7 @@
 
 > 将参考视频拆解为结构化分镜，并生成可复用的 AI 视频提示词。
 
-VideoPrompt Studio 是一个面向创作者和开发者的本地视频分镜 MVP（当前版本 `v0.4.0`）。上传参考视频后，它会读取元数据、检测镜头边界；配置视觉模型后，会抽取关键帧按画面内容生成分镜和提示词，未配置时明确回退到规则模板。
+VideoPrompt Studio 是一个面向创作者和开发者的本地视频分镜 MVP（当前版本 `v0.5.0`）。上传参考视频后，它会读取元数据、检测镜头边界；配置视觉模型后，会按镜头时长抽取多帧覆盖全片时间轴，再按画面内容生成分镜和提示词，未配置时明确回退到规则模板。
 
 下图是实际运行录屏：上传示例视频、自动识别 4 个镜头、AI 描述画面、优化并复制提示词、导出 JSON。
 
@@ -15,7 +15,7 @@ VideoPrompt Studio 是一个面向创作者和开发者的本地视频分镜 MVP
 - 支持 MP4、MOV、WEBM、M4V 和 AVI，校验扩展名与文件头，默认上限 200 MB
 - 使用 `ffprobe` 读取时长、分辨率和帧率，使用 PySceneDetect 检测镜头切换
 - 输出包含时间范围、标题、描述和镜头中点时间的 JSON
-- 可选接入 OpenAI Responses API 兼容的视觉模型，逐个镜头分析关键帧，生成画面描述、关键词和光线信息
+- 可选接入 OpenAI Responses API 兼容的视觉模型，按镜头时长抽取 1–12 帧并覆盖全片时间轴，生成画面描述、关键词和光线信息
 - 生成并复制提示词，导出分镜 JSON
 - 前后端可分开本地运行；后端不可用时前端自动进入演示模式
 
@@ -87,8 +87,9 @@ python -m http.server 5173 --bind 127.0.0.1
 | `VIDEO_PROMPT_VISION_MODEL` | `gpt-5.4-mini` | 支持图像输入的模型名称；API易还可用 `gpt-6.3-astra` 或 `gpt-5.4` |
 | `VIDEO_PROMPT_VISION_REASONING` | 空 | 可选推理强度，如 `low`；仅对支持的模型发送 |
 | `VIDEO_PROMPT_VISION_TIMEOUT_SECONDS` | `120` | 单次视觉模型请求超时秒数 |
+| `VIDEO_PROMPT_VISION_MAX_FRAMES` | `96` | 全片目标抽帧预算；优先保证每个镜头至少 1 帧，镜头数超过预算时不会跳过镜头 |
 
-启用视觉模型后，每个镜头抽样的 1–2 张压缩 JPEG 关键帧（最多前 18 个镜头）会发送到 `VIDEO_PROMPT_VISION_BASE_URL` 指向的服务；完整视频不会上传，但关键帧仍可能包含敏感信息。
+启用视觉模型后，会按镜头时长在 8%–92% 的时间范围内均匀抽样 1–12 张压缩 JPEG 关键帧；默认全片预算 96 帧。关键帧会发送到 `VIDEO_PROMPT_VISION_BASE_URL` 指向的服务；完整视频不会上传，但关键帧仍可能包含敏感信息。
 
 ## API
 
@@ -98,7 +99,7 @@ curl -X POST http://localhost:8000/api/analyze -F "file=@./sample.mp4"
 
 成功响应包含 `status`、`filename`、`metadata`、`shots`、`prompt` 和 `analysis`。`shots[]` 提供 `index`、`start`、`end`、`time`、`title`、`description` 与 `evidence.keyframeTime`；该时间取镜头中点，仅作为时间标记。视觉模型成功时 `shots[]` 还会包含 `keywords`、`camera`、`lighting`。
 
-`analysis.sceneDetection` 为 `pyscenedetect` 或 `fallback`；`analysis.descriptionSource` 为 `vision`、`mixed` 或 `template`；`analysis.visionStatus` 为 `disabled`、`ok`、`partial` 或 `error`，成功时附带 `visionModel`。当 `ffprobe` 不可用但镜头检测成功时，`metadata.duration` 会由镜头边界推导。校验失败返回 `400`，超出大小返回 `413`，无法解码返回 `422`。完整字段见 <http://localhost:8000/docs>。
+`analysis.sceneDetection` 为 `pyscenedetect` 或 `fallback`；`analysis.descriptionSource` 为 `vision`、`mixed` 或 `template`；`analysis.visionStatus` 为 `disabled`、`ok`、`partial` 或 `error`，成功时附带 `visionModel`。`analysis.coverage` 报告抽帧数和已覆盖镜头数。当 `ffprobe` 不可用但镜头检测成功时，`metadata.duration` 会由镜头边界推导。校验失败返回 `400`，超出大小返回 `413`，无法解码返回 `422`。完整字段见 <http://localhost:8000/docs>。
 
 ## 测试
 
@@ -110,7 +111,7 @@ python -m pytest -q
 python -m ruff check .
 ```
 
-测试覆盖扩展名与文件头校验、上传清理、`ffprobe` 超时与缺失降级、镜头检测、视觉模型配置与响应解析、结果合并、JSON 输出和提示词生成。GitHub Actions 在 Python 3.11 与 3.12 上运行 Ruff 和 pytest，并启动真实 Docker Compose 服务，上传示例视频验证 4 个镜头和 `ffprobe` 元数据。
+测试覆盖扩展名与文件头校验、上传清理、`ffprobe` 超时与缺失降级、镜头检测、视觉模型配置与响应解析、全片抽帧预算、结果合并、JSON 输出和提示词生成。GitHub Actions 在 Python 3.11 与 3.12 上运行 Ruff 和 pytest，并启动真实 Docker Compose 服务，上传示例视频验证 4 个镜头和 `ffprobe` 元数据。
 
 ## 项目结构（主要文件）
 
@@ -131,7 +132,7 @@ video-prompt-studio/
 ## 边界与后续
 
 - 未配置视觉模型或模型调用失败时，镜头描述回退为规则模板，界面会明确提示；此时描述与画面内容无关。
-- 视觉模型只读取每个镜头前/后段的 1–2 张代表帧，不分析音频/对白或完整时序，可能误判动作、人物或画风；第三方模型调用也会产生延迟和费用。
+- 视觉分析覆盖全片的每个镜头，按镜头时长抽样 1–12 帧，但不是逐帧理解；快速动作或短暂细节仍可能漏检。当前版本不分析音频/对白。第三方模型调用会产生延迟和费用。
 - 后端不可用时展示的“演示模式”是固定的示例结果，不代表真实视频分析；导出的 JSON 会带 `source: "demo"`。
 - AVI 可以上传和分析，但浏览器能否预览取决于具体编码与浏览器支持。
 - 项目没有数据库、账号、异步任务队列或历史项目；上传文件会在分析结束后删除。
