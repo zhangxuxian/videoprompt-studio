@@ -111,7 +111,7 @@ python -m http.server 5173 --bind 127.0.0.1
 | `VIDEO_PROMPT_ALLOWED_ORIGINS` | `*` | 允许的前端来源，多个来源用英文逗号分隔；Docker Compose 默认只允许本地前端地址 |
 | `VIDEO_PROMPT_VISION_API_KEY` | 未设置 | 视觉模型 API key；不设置则仅使用规则模板，不会发起外部请求 |
 | `VIDEO_PROMPT_VISION_BASE_URL` | `https://api.openai.com/v1` | 兼容 OpenAI Responses API 的服务地址，例如 API易为 `https://api.apiyi.com/v1` |
-| `VIDEO_PROMPT_VISION_MODEL` | `gpt-5.4-mini` | 支持图像输入的模型名称；API易还可用 `gpt-6.3-astra` 或 `gpt-5.4` |
+| `VIDEO_PROMPT_VISION_MODEL` | `gpt-5.4-mini` | 支持图像输入的模型名称 |
 | `VIDEO_PROMPT_VISION_REASONING` | 空 | 可选推理强度，如 `low`；仅对支持的模型发送 |
 | `VIDEO_PROMPT_VISION_TIMEOUT_SECONDS` | `120` | 单次视觉模型请求超时秒数 |
 | `VIDEO_PROMPT_VISION_MAX_FRAMES` | `96` | 全片目标抽帧预算；优先保证每个镜头至少 1 帧，镜头数超过预算时不会跳过镜头 |
