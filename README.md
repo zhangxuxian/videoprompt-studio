@@ -53,7 +53,7 @@ flowchart LR
 
 ```bash
 git clone https://github.com/zhangxuxian/videoprompt-studio.git
-cd video-prompt-studio
+cd videoprompt-studio
 ```
 
 下面的命令都在仓库根目录开始执行。
@@ -165,7 +165,7 @@ python -m ruff check .
 ## 项目结构（主要文件）
 
 ```text
-video-prompt-studio/
+videoprompt-studio/
 ├── app.js / index.html / styles.css    # 原生前端
 ├── backend/main.py                    # FastAPI 分析接口
 ├── backend/vision.py                  # 关键帧抽样与视觉模型调用
