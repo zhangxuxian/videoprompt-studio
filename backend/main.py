@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from vision import describe_shots, get_vision_config
+from vision import describe_image, describe_shots, get_vision_config
 
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT.parent / ".env")
@@ -24,8 +24,9 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 MAX_UPLOAD_BYTES = int(os.getenv("VIDEO_PROMPT_MAX_UPLOAD_BYTES", str(200 * 1024 * 1024)))
 MULTIPART_OVERHEAD_BYTES = 64 * 1024
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".webm", ".m4v", ".avi"}
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 FFPROBE_TIMEOUT_SECONDS = 15
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 SHOT_TEMPLATES = (
     ("建立镜头", "用环境或主体建立空间关系，确定构图、光线和画面基调"),
     ("动作展开", "跟随主体动作并保持方向连贯，交代动作与环境的关系"),
@@ -225,6 +226,42 @@ def build_prompt(shots: list[dict[str, Any]], description_source: str = "templat
     return lead + "；".join(parts) + "。保持主体造型、场景、光线与画面风格在各镜头间一致，镜头顺序与节奏自然连贯。"
 
 
+
+def build_video_structured(shots: list[dict[str, Any]]) -> dict[str, str]:
+    """Aggregate shot-level vision output into the overview fields used by the UI."""
+
+    def unique_values(key: str, limit: int = 6) -> list[str]:
+        values: list[str] = []
+        for shot in shots:
+            value = shot.get(key)
+            candidates = value if isinstance(value, list) else [value]
+            for candidate in candidates:
+                if not isinstance(candidate, str):
+                    continue
+                cleaned = " ".join(candidate.split()).strip()
+                if not cleaned or cleaned in values or cleaned in {"无法确定", "待补充"}:
+                    continue
+                values.append(cleaned)
+                if len(values) >= limit:
+                    return values
+        return values
+
+    keywords = unique_values("keywords", limit=5)
+    titles = unique_values("title", limit=5)
+    cameras = unique_values("camera", limit=5)
+    lighting = unique_values("lighting", limit=5)
+    descriptions = unique_values("description", limit=2)
+
+    return {
+        "subject": "、".join(keywords) if keywords else (descriptions[0] if descriptions else "视频主体与外观待补充"),
+        "scene": "、".join(titles) if titles else "视频中的场景与环境待补充",
+        "action": "；".join(titles) if titles else "视频动作与变化待补充",
+        "camera": "；".join(cameras) if cameras else "镜头语言待补充",
+        "lighting": "；".join(lighting) if lighting else "光线与色彩待补充",
+        "style": "连续分镜，保持主体、场景、光线和色彩在镜头间一致",
+        "negativePrompt": "主体身份变化、镜头顺序混乱、光线跳变、画面抖动、低清晰度、过曝、畸形、杂乱背景",
+    }
+
 def build_shots(
     path: Path,
     metadata: dict[str, Any],
@@ -282,6 +319,129 @@ async def save_upload(file: UploadFile) -> tuple[Path, int]:
     return destination, size
 
 
+def has_supported_image_signature(header: bytes, suffix: str) -> bool:
+    """Reject obvious non-image uploads before writing them to disk."""
+    if suffix in {".jpg", ".jpeg"}:
+        return header[:3] == b"\xff\xd8\xff"
+    if suffix == ".png":
+        return header[:8] == b"\x89PNG\r\n\x1a\n"
+    if suffix == ".webp":
+        return len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP"
+    return False
+
+
+async def save_image_upload(file: UploadFile) -> tuple[Path, int]:
+    """Stream a validated image to the temporary upload directory."""
+    suffix = Path(file.filename or "").suffix.lower()
+    first_chunk = await file.read(1024 * 1024)
+    if not has_supported_image_signature(first_chunk, suffix):
+        raise HTTPException(status_code=400, detail="文件内容不是有效的 JPG、PNG 或 WEBP 图片")
+
+    destination = UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
+    size = 0
+    try:
+        with destination.open("wb") as output:
+            chunk = first_chunk
+            while chunk:
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail=upload_limit_message())
+                output.write(chunk)
+                chunk = await file.read(1024 * 1024)
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
+    return destination, size
+
+
+def probe_image(path: Path) -> dict[str, Any]:
+    """Read image dimensions without making the image part of the API response."""
+    try:
+        import cv2
+
+        image = cv2.imread(str(path))
+        if image is None:
+            return {"width": None, "height": None}
+        height, width = image.shape[:2]
+        return {"width": width, "height": height}
+    except Exception:  # noqa: BLE001 - optional metadata must not block fallback mode
+        return {"width": None, "height": None}
+
+
+def build_image_fallback_prompt(structured: dict[str, str]) -> str:
+    return (
+        "电影感写实画面，"
+        f"{structured['subject']}，{structured['scene']}，{structured['action']}，"
+        f"{structured['camera']}，{structured['lighting']}，{structured['style']}。"
+        f"避免{structured['negativePrompt']}。"
+    )
+
+
+@app.post("/api/analyze-image")
+async def analyze_image(file: Annotated[UploadFile, File(...)]) -> dict[str, Any]:
+    """Analyze one still image and return structured generation guidance."""
+    suffix = Path(file.filename or "").suffix.lower()
+    if not file.filename or suffix not in ALLOWED_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="仅支持 JPG、PNG 或 WEBP 图片")
+
+    destination, size = await save_image_upload(file)
+    try:
+        metadata = await run_in_threadpool(probe_image, destination)
+        vision = await run_in_threadpool(describe_image, destination)
+        if vision.get("description"):
+            structured = {
+                "subject": vision.get("subject") or vision["description"],
+                "scene": vision.get("scene") or "画面中的可见环境与空间层次",
+                "action": vision.get("action") or "保持主体的自然状态",
+                "camera": vision.get("camera") or "静态构图",
+                "lighting": vision.get("lighting") or "根据参考画面保持光线方向",
+                "style": vision.get("style") or "保持参考画面的视觉风格",
+                "negativePrompt": vision.get("negativePrompt") or "低清晰度、过曝、畸形、杂乱背景",
+            }
+            description = vision["description"]
+            description_source = "vision"
+        else:
+            structured = {
+                "subject": "画面主体与外观",
+                "scene": "保持参考画面的环境和空间层次",
+                "action": "保持主体的自然状态",
+                "camera": "静态中景，构图稳定",
+                "lighting": "保持参考画面的光线方向与色调",
+                "style": "电影感写实，细节清晰",
+                "negativePrompt": "低清晰度、过曝、畸形、杂乱背景",
+            }
+            description = "参考画面中的主体、环境、构图和光线关系。"
+            description_source = "template"
+
+        shot = {
+            "index": 1,
+            "start": 0,
+            "end": 0,
+            "time": "单帧画面",
+            "title": vision.get("title") or "参考画面构图",
+            "description": description,
+            "keywords": vision.get("keywords") or ["主体", "构图", "光线"],
+            "camera": structured["camera"],
+            "lighting": structured["lighting"],
+            "evidence": {"keyframeTime": 0},
+        }
+        prompt = vision.get("prompt") or build_image_fallback_prompt(structured)
+        english_prompt = vision.get("englishPrompt") or "Cinematic realistic frame, preserve the subject, environment, composition, lighting direction and visual style of the reference image."
+        return {
+            "status": "complete",
+            "filename": file.filename,
+            "mediaType": "image",
+            "metadata": {**metadata, "size": size, "duration": 0},
+            "shots": [shot],
+            "structured": structured,
+            "prompt": prompt,
+            "englishPrompt": english_prompt,
+            "analysis": {"sceneDetection": "image", "descriptionSource": description_source, "visionStatus": vision.get("status", "disabled"), **({"visionModel": vision["model"]} if vision.get("model") else {})},
+        }
+    finally:
+        destination.unlink(missing_ok=True)
+
+
 @app.post("/api/analyze")
 async def analyze_video(file: Annotated[UploadFile, File(...)]) -> dict[str, Any]:
     """Analyze one supported video and return metadata, shots, and a prompt."""
@@ -332,9 +492,11 @@ async def analyze_video(file: Annotated[UploadFile, File(...)]) -> dict[str, Any
         return {
             "status": "complete",
             "filename": file.filename,
+            "mediaType": "video",
             "metadata": {**metadata, "size": size},
             "shots": shots,
             "prompt": build_prompt(shots, description_source),
+            "structured": build_video_structured(shots),
             "analysis": analysis,
         }
     finally:

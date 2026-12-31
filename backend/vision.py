@@ -353,3 +353,55 @@ def describe_shots(path: Path, scenes: list[tuple[float, float]]) -> VisionResul
     elif result.descriptions:
         result.status = "partial"
     return result
+
+
+IMAGE_SYSTEM_PROMPT = """你是一名 AI 视频提示词设计师。请分析用户提供的一张参考图片，提取可以用于生成视频的视觉信息。只描述画面中可以直接观察到的内容，不猜测人物身份、品牌、剧情或不可见信息。返回 JSON，不要输出 Markdown 或解释。
+格式：{"title":"简短标题","description":"画面事实描述","subject":"主体与外观","scene":"场景与环境","action":"主体状态或可延展动作","camera":"构图与镜头语言","lighting":"光线与色彩","style":"视觉风格","keywords":["关键词"],"negativePrompt":"不希望出现的问题","prompt":"中文视频提示词","englishPrompt":"English video prompt"}"""
+
+
+def describe_image(path: Path) -> dict[str, Any]:
+    """Describe a still image through the configured multimodal provider."""
+    config = get_vision_config()
+    if config is None:
+        return {"status": "disabled", "model": ""}
+    try:
+        mime = "image/jpeg"
+        if path.suffix.lower() == ".png":
+            mime = "image/png"
+        elif path.suffix.lower() == ".webp":
+            mime = "image/webp"
+        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+        content = [
+            {"type": "input_text", "text": "请分析这张参考图片，并生成可用于 AI 视频创作的结构化提示词。"},
+            {"type": "input_image", "image_url": f"data:{mime};base64,{encoded}"},
+        ]
+        endpoint = config.base_url
+        if not endpoint.endswith("/responses"):
+            endpoint += "/responses"
+        payload: dict[str, Any] = {
+            "model": config.model,
+            "instructions": IMAGE_SYSTEM_PROMPT,
+            "input": [{"role": "user", "content": content}],
+            "max_output_tokens": 1800,
+            "store": False,
+        }
+        if config.reasoning_effort:
+            payload["reasoning"] = {"effort": config.reasoning_effort}
+        request = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Authorization": f"Bearer {config.api_key}", "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "VideoPrompt-Studio/0.6"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=config.timeout_seconds) as response:
+            data = json.load(response)
+        text = _extract_response_text(data)
+        parsed = _parse_json_object(text)
+        result = {key: value for key, value in parsed.items() if key in {"title", "description", "subject", "scene", "action", "camera", "lighting", "style", "keywords", "negativePrompt", "prompt", "englishPrompt"}}
+        if not result.get("description"):
+            raise ValueError("image response contained no description")
+        result.update({"status": "ok", "model": config.model})
+        return result
+    except Exception as exc:  # noqa: BLE001 - image enrichment should degrade to a deterministic fallback
+        LOGGER.warning("Image analysis failed: %s", exc)
+        return {"status": "error", "model": config.model}

@@ -59,7 +59,7 @@ jobs:
           import json
           with open('/tmp/health.json', encoding='utf-8') as f:
               health = json.load(f)
-          assert health == {'status': 'ok', 'service': 'videoprompt-api', 'version': '0.5.0'}
+          assert health == {'status': 'ok', 'service': 'videoprompt-api', 'version': '0.6.0'}
           PY
           for attempt in {1..30}; do
             if curl -fsS http://127.0.0.1:5173/ -o /tmp/index.html; then
@@ -80,7 +80,28 @@ jobs:
           assert data['analysis']['sceneDetection'] == 'pyscenedetect'
           assert (metadata['width'], metadata['height'], metadata['frameRate']) == (1280, 720, '24/1')
           assert len(data['shots']) == 4
+          assert data['structured']['subject']
+          assert data['structured']['camera']
           print('Docker smoke test passed:', metadata, len(data['shots']), 'shots')
+          PY
+          python3 - <<'PY'
+          import base64
+          png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+          with open('/tmp/reference.png', 'wb') as f:
+              f.write(png)
+          PY
+          curl -fsS -X POST http://127.0.0.1:8000/api/analyze-image \
+            -F 'file=@/tmp/reference.png;type=image/png' \
+            -o /tmp/image-analysis.json
+          python3 - <<'PY'
+          import json
+          with open('/tmp/image-analysis.json', encoding='utf-8') as f:
+              data = json.load(f)
+          assert data['status'] == 'complete'
+          assert data['mediaType'] == 'image'
+          assert data['analysis']['descriptionSource'] == 'template'
+          assert data['structured']['negativePrompt']
+          print('Docker image smoke test passed:', data['metadata'])
           PY
       - name: Show container logs on failure
         if: failure()

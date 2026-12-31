@@ -14,6 +14,7 @@ client = TestClient(main.app)
 MP4_HEADER = b"\x00\x00\x00\x18ftypisom"
 AVI_HEADER = b"RIFF\x24\x00\x00\x00AVI "
 WEBM_HEADER = b"\x1a\x45\xdf\xa3"
+PNG_HEADER = b"\x89PNG\r\n\x1a\n"
 MP4_PAYLOAD = MP4_HEADER + b"minimal test payload"
 AVI_PAYLOAD = AVI_HEADER + b"minimal test payload"
 
@@ -24,7 +25,7 @@ def test_health_includes_release_version():
     assert response.json() == {
         "status": "ok",
         "service": "videoprompt-api",
-        "version": "0.5.0",
+        "version": "0.6.0",
     }
 
 
@@ -53,11 +54,85 @@ def test_rejects_fake_video_with_supported_extension():
     assert not list(main.UPLOAD_DIR.glob("*"))
 
 
+def test_recognizes_supported_image_headers():
+    assert main.has_supported_image_signature(b"\xff\xd8\xff" + b"\x00" * 9, ".jpg")
+    assert main.has_supported_image_signature(PNG_HEADER + b"\x00" * 9, ".png")
+    assert main.has_supported_image_signature(b"RIFF\x00\x00\x00\x00WEBP" + b"\x00" * 4, ".webp")
+    assert not main.has_supported_image_signature(b"not an image", ".png")
+
+
 def test_recognizes_supported_video_headers():
     assert main.has_supported_video_signature(MP4_PAYLOAD)
     assert main.has_supported_video_signature(AVI_PAYLOAD)
     assert main.has_supported_video_signature(WEBM_HEADER + b"\x00" * 9)
     assert not main.has_supported_video_signature(b"not a video")
+
+
+def test_analyze_image_returns_structured_result_without_external_vision(monkeypatch):
+    monkeypatch.setattr(main, "probe_image", lambda _path: {"width": 1280, "height": 720})
+    monkeypatch.setattr(main, "describe_image", lambda _path: {"status": "disabled", "model": ""})
+
+    response = client.post(
+        "/api/analyze-image",
+        files={"file": ("reference.png", PNG_HEADER + b"minimal image payload", "image/png")},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["mediaType"] == "image"
+    assert payload["metadata"]["width"] == 1280
+    assert payload["analysis"]["descriptionSource"] == "template"
+    assert payload["shots"][0]["time"] == "单帧画面"
+    assert payload["structured"]["negativePrompt"]
+    assert not list(main.UPLOAD_DIR.glob("*"))
+
+
+def test_analyze_image_uses_vision_fields_and_cleans_upload(monkeypatch):
+    monkeypatch.setattr(main, "probe_image", lambda _path: {"width": 640, "height": 480})
+    monkeypatch.setattr(
+        main,
+        "describe_image",
+        lambda _path: {
+            "status": "ok",
+            "model": "vision-test",
+            "title": "雨夜街景",
+            "description": "一位穿黄色外套的人走在雨夜街道上。",
+            "subject": "穿黄色外套的人",
+            "scene": "雨后街道",
+            "action": "向前行走",
+            "camera": "中景跟拍",
+            "lighting": "暖灯与冷夜对比",
+            "style": "写实电影感",
+            "keywords": ["雨夜", "街道"],
+            "negativePrompt": "低清晰度",
+            "prompt": "雨夜街道，一位穿黄色外套的人向前行走。",
+            "englishPrompt": "A person in a yellow coat walks down a rainy street at night.",
+        },
+    )
+
+    response = client.post(
+        "/api/analyze-image",
+        files={"file": ("reference.png", PNG_HEADER + b"minimal image payload", "image/png")},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["analysis"]["descriptionSource"] == "vision"
+    assert payload["analysis"]["visionStatus"] == "ok"
+    assert payload["structured"]["camera"] == "中景跟拍"
+    assert payload["englishPrompt"].startswith("A person")
+    assert payload["prompt"].startswith("雨夜街道")
+    assert not list(main.UPLOAD_DIR.glob("*"))
+
+
+def test_analyze_image_rejects_invalid_image_payload():
+    response = client.post(
+        "/api/analyze-image",
+        files={"file": ("reference.png", b"not an image", "image/png")},
+    )
+
+    assert response.status_code == 400
+    assert not list(main.UPLOAD_DIR.glob("*"))
 
 
 def test_analyze_returns_structured_result_without_external_video_tools(monkeypatch):
@@ -88,6 +163,35 @@ def test_build_shots_keeps_detected_scene_boundaries(monkeypatch):
     assert shots[1]["title"] == "动作展开"
     assert shots[0]["description"] != shots[1]["description"]
 
+
+
+def test_build_video_structured_aggregates_shot_fields():
+    summary = main.build_video_structured(
+        [
+            {
+                "title": "wide street",
+                "keywords": ["yellow coat", "rainy street"],
+                "camera": "slow push-in",
+                "lighting": "warm street lights",
+                "description": "A person walks through a wet street.",
+            },
+            {
+                "title": "shop window",
+                "keywords": ["bakery", "rainy street"],
+                "camera": "lateral move",
+                "lighting": "warm interior light",
+                "description": "The person pauses beside a shop window.",
+            },
+        ]
+    )
+
+    assert "yellow coat" in summary["subject"]
+    assert "wide street" in summary["scene"]
+    assert "shop window" in summary["action"]
+    assert "slow push-in" in summary["camera"]
+    assert "warm interior light" in summary["lighting"]
+    assert summary["style"]
+    assert summary["negativePrompt"]
 
 def test_build_prompt_has_safe_empty_fallback():
     assert "视频分镜提示词" in main.build_prompt([])
@@ -152,6 +256,8 @@ def test_analyze_applies_vision_descriptions(monkeypatch):
         "sampledShots": 2,
         "totalShots": 2,
     }
+    assert "橘猫" in payload["structured"]["subject"]
+    assert payload["structured"]["camera"]
     assert "橘猫" in payload["prompt"]
     assert "建立镜头" not in payload["prompt"]
 
