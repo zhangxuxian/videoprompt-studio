@@ -64,14 +64,21 @@ cd videoprompt-studio
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r backend/requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 Copy-Item .env.example .env
+```
+
+如果 PowerShell 提示禁止运行脚本，激活步骤可以跳过；上面的命令直接使用 `.venv` 内的 Python。需要激活时，可先仅对当前窗口放宽执行策略：
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
 ```
 
 启动前后端：
 
 ```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ./start.ps1
 ```
 
