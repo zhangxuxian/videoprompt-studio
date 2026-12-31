@@ -25,7 +25,7 @@ def test_health_includes_release_version():
     assert response.json() == {
         "status": "ok",
         "service": "videoprompt-api",
-        "version": "0.6.0",
+        "version": "0.6.1",
     }
 
 

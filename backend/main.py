@@ -26,7 +26,7 @@ MULTIPART_OVERHEAD_BYTES = 64 * 1024
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".webm", ".m4v", ".avi"}
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 FFPROBE_TIMEOUT_SECONDS = 15
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 SHOT_TEMPLATES = (
     ("建立镜头", "用环境或主体建立空间关系，确定构图、光线和画面基调"),
     ("动作展开", "跟随主体动作并保持方向连贯，交代动作与环境的关系"),

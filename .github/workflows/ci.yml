@@ -59,7 +59,7 @@ jobs:
           import json
           with open('/tmp/health.json', encoding='utf-8') as f:
               health = json.load(f)
-          assert health == {'status': 'ok', 'service': 'videoprompt-api', 'version': '0.6.0'}
+          assert health == {'status': 'ok', 'service': 'videoprompt-api', 'version': '0.6.1'}
           PY
           for attempt in {1..30}; do
             if curl -fsS http://127.0.0.1:5173/ -o /tmp/index.html; then

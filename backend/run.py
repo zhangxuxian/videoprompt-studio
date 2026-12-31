@@ -27,7 +27,7 @@ def main() -> None:
     reload = os.getenv("VIDEO_PROMPT_API_RELOAD", "0").lower() in {"1", "true", "yes"}
     # Uvicorn requires an import string (not an app object) when reload is enabled.
     target = "main:app" if reload else app
-    uvicorn.run(target, host=host, port=port, reload=reload)
+    uvicorn.run(target, host=host, port=port, reload=reload, app_dir=str(ROOT))
 
 
 if __name__ == "__main__":

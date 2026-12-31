@@ -19,6 +19,7 @@ def test_native_runner_uses_import_string_for_reload(monkeypatch):
 
     assert captured["target"] == "main:app"
     assert captured["reload"] is True
+    assert captured["app_dir"] == str(api_runner.ROOT)
 
 
 def test_native_runner_uses_app_object_without_reload(monkeypatch):
@@ -36,3 +37,4 @@ def test_native_runner_uses_app_object_without_reload(monkeypatch):
     assert captured["host"] == "127.0.0.1"
     assert captured["port"] == 8000
     assert captured["reload"] is False
+    assert captured["app_dir"] == str(api_runner.ROOT)
